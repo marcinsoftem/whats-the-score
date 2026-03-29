@@ -3,16 +3,20 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { translations, Language, TranslationKey } from './translations';
 
+export type LanguagePreference = Language | 'system';
+
 type LanguageContextType = {
   language: Language;
-  setLanguage: (lang: Language) => void;
+  userPreference: LanguagePreference;
+  setLanguage: (pref: LanguagePreference) => void;
   t: TranslationKey;
 };
 
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
 export function LanguageProvider({ children }: { children: React.ReactNode }) {
-  const [language, setLanguageState] = useState<Language>('pl');
+  const [language, setLanguageState] = useState<Language>('en');
+  const [userPreference, setUserPreference] = useState<LanguagePreference>('system');
 
   useEffect(() => {
     // 1. Check URL parameters
@@ -25,21 +29,44 @@ export function LanguageProvider({ children }: { children: React.ReactNode }) {
     }
 
     // 2. Check localStorage
-    const savedLang = localStorage.getItem('wts_language') as Language;
-    if (savedLang && (savedLang === 'pl' || savedLang === 'en')) {
-      setLanguageState(savedLang);
+    const savedPref = localStorage.getItem('wts_lang_pref') as LanguagePreference;
+    if (savedPref && (savedPref === 'pl' || savedPref === 'en' || savedPref === 'system')) {
+      applyPreference(savedPref);
+    } else {
+      // Fallback to older wts_language if migrated, else system
+      const oldLang = localStorage.getItem('wts_language') as Language;
+      if (oldLang && (oldLang === 'pl' || oldLang === 'en')) {
+        applyPreference(oldLang);
+      } else {
+        applyPreference('system');
+      }
     }
   }, []);
 
-  const setLanguage = (lang: Language) => {
-    setLanguageState(lang);
-    localStorage.setItem('wts_language', lang);
+  const applyPreference = (pref: LanguagePreference) => {
+    setUserPreference(pref);
+    localStorage.setItem('wts_lang_pref', pref);
+    
+    if (pref === 'system') {
+      const systemLang = window.navigator.language;
+      if (systemLang && systemLang.toLowerCase().startsWith('pl')) {
+        setLanguageState('pl');
+      } else {
+        setLanguageState('en');
+      }
+    } else {
+      setLanguageState(pref);
+    }
+  };
+
+  const setLanguage = (pref: LanguagePreference) => {
+    applyPreference(pref);
   };
 
   const t = translations[language];
 
   return (
-    <LanguageContext.Provider value={{ language, setLanguage, t }}>
+    <LanguageContext.Provider value={{ language, userPreference, setLanguage, t }}>
       {children}
     </LanguageContext.Provider>
   );

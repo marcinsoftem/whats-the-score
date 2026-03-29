@@ -4,7 +4,7 @@ import AuthGuard from "@/components/auth/AuthGuard";
 import { ChevronLeft, Check } from "lucide-react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
-import { useLanguage } from "@/lib/i18n/LanguageContext";
+import { useLanguage, LanguagePreference } from "@/lib/i18n/LanguageContext";
 
 export default function LanguageSettingsPage() {
   return (
@@ -15,20 +15,21 @@ export default function LanguageSettingsPage() {
 }
 
 function LanguageSettingsContent() {
-  const { t, language, setLanguage } = useLanguage();
+  const { t, userPreference, setLanguage } = useLanguage();
   const supabase = createClient();
 
-  const handleLanguageChange = async (newLang: 'pl' | 'en') => {
-    setLanguage(newLang);
+  const handleLanguageChange = async (newPref: LanguagePreference) => {
+    setLanguage(newPref);
     const { data: { session } } = await supabase.auth.getSession();
     if (session?.user) {
       await supabase.auth.updateUser({
-        data: { language: newLang }
+        data: { language: newPref }
       });
     }
   };
 
   const languages = [
+    { code: 'system', name: t.settings.systemDefault },
     { code: 'pl', name: t.settings.pl },
     { code: 'en', name: t.settings.en },
   ];
@@ -52,15 +53,15 @@ function LanguageSettingsContent() {
           {languages.map((lang) => (
             <button
               key={lang.code}
-              onClick={() => handleLanguageChange(lang.code as 'pl' | 'en')}
+              onClick={() => handleLanguageChange(lang.code as LanguagePreference)}
               className={`flex items-center justify-between p-4 rounded-2xl border transition-all active:scale-[0.98] ${
-                language === lang.code 
+                userPreference === lang.code 
                   ? "bg-primary/10 border-primary/50 text-foreground" 
                   : "bg-white/5 border-white/5 text-muted hover:border-white/10"
               }`}
             >
               <span className="font-bold tracking-tight">{lang.name}</span>
-              {language === lang.code && <Check className="w-5 h-5 text-primary" />}
+              {userPreference === lang.code && <Check className="w-5 h-5 text-primary" />}
             </button>
           ))}
         </div>
