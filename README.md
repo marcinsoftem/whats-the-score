@@ -11,7 +11,7 @@
 ### Główne funkcje
 
 *   **Rejestrowanie wyników:** Wygodny sposób na wprowadzanie wyników rozegranych meczów.
-*   **Historia gier:** Lista ostatnio rozegranych meczów i turniejów.
+*   **Historia gier:** Lista rozegranych meczów i turniejów.
 *   **Tryb turniejowy:** Pozwala przeprowadzić turniej w systemie każdy z każdym.
 *   **Szczegółowe statystyki:** Zestawienia i wykresy, dzięki którym można wyłapać swoje najsłabsze i najmocniejsze strony w starciach z określonymi sparingpartnerami.
 *   **Zarządzanie graczami:** Mechanizm pozwalający dodawać graczy wirtualnych i konwertować ich na konta innych użytkowników z zachowaniem historii gier.
@@ -26,18 +26,16 @@
   <img src="public/screenshots/players-pl.png" alt="Lista Graczy 👥" width="23%" />
 </div>
 
-### Jak zagrać pierwszy mecz?
-
-1.  **Dodaj gracza:** Przejdź do zakładki *Gracze* i stwórz profil swojego dzisiejszego przeciwnika, albo dodaj go tuż przed samym meczem.
-2.  **Rozpocznij grę:** W dolnym menu wybierz ikonę plusa, by wystartować. System zaprezentuje kort – wystarczy, że przypiszesz graczy na odpowiednie połówki.
-3.  **Punktuj:** Wystarczy dotykać połowy kortu gracza, który właśnie wygrał wymianę. Aplikacja zliczy wynik i podpowie kto i z jakiej strony serwuje.
-4.  **Zapisz:** Gemy zapisują się automatycznie na koncie użytkownika.
-
 ### Instalacja (PWA) na telefonie
 
-Nie znajdziesz nas w App Store czy Google Play – jesteśmy nowocześniejsi.
-*   **iOS / Safari:** Będąc na naszej stronie, kliknij ikonę "Udostępnij" (środek dolnego paska) i wybierz opcję "Do ekranu początk.". Gotowe!
-*   **Android / Chrome:** Dotknij w ikonę menu (trzy kropki) w prawym górnym rogu przeglądarki i wybierz "Dodaj do ekranu głównego".
+Nie znajdziesz aplikacji w App Store czy Google Play, ale możesz zainstalować ją na swoim telefonie:
+*   **iOS / Safari:**
+    - wybierz **Więcej (...)**
+    - następnie wybierz **Udostępnij** (ikona kwadratu ze strzałką)
+    - na końcu wybierz **Do ekranu początkowego**
+*   **Android / Chrome:**
+    - wybierz **Menu (⋮)**
+    - następnie wybierz **Zainstaluj aplikację**
 
 ---
 
@@ -72,9 +70,14 @@ Nie znajdziesz nas w App Store czy Google Play – jesteśmy nowocześniejsi.
 
 ### Installation (PWA) on your phone
 
-You won't find us in the App Store or Google Play – we're more modern.
-*   **iOS / Safari:** While on our website, click the "Share" icon (middle of the bottom bar) and select the "Add to Home Screen" option. Done!
-*   **Android / Chrome:** Tap the menu icon (three dots) in the top right corner of the browser and select "Add to Home Screen".
+You won't find us in the App Store or Google Play, but you can install the app on your phone:
+*   **iOS / Safari:**
+    - select **More (...)**
+    - then select **Share** (square icon with arrow)
+    - finally select **Add to Home Screen**
+*   **Android / Chrome:**
+    - select **Menu (⋮)**
+    - then select **Install app**
 
 ---
 
