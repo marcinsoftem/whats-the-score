@@ -61,13 +61,6 @@ Nie znajdziesz aplikacji w App Store czy Google Play, ale możesz zainstalować 
   <img src="public/screenshots/players-en.png" alt="Player List 👥" width="23%" />
 </div>
 
-### How to play your first match?
-
-1.  **Add a player:** Go to the *Players* tab and create a profile for your opponent, or add them just before the match.
-2.  **Start a game:** Tap the plus icon in the bottom menu to start. The system will show a court – simply assign players to the correct sides.
-3.  **Score points:** Just tap the half of the court for the player who won the rally. The app will track the score and suggest who serves and from which side.
-4.  **Save:** Games are automatically saved to the user's account.
-
 ### Installation (PWA) on your phone
 
 You won't find us in the App Store or Google Play, but you can install the app on your phone:
