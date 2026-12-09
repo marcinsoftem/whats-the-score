@@ -18,11 +18,20 @@ Bez `RESEND_API_KEY` aplikacja nie wysyła poczty, tylko wypisuje kody do logów
 
 ## 2. Konfiguracja na serwerze
 
+Na serwerze potrzebny jest Docker z wtyczką Compose i logowanie po SSH kluczem. Kodu źródłowego na serwerze
+nie ma — obraz budowany jest lokalnie przez `deploy.sh` (rozdz. 3). Katalog wdrożenia (domyślnie
+`/opt/whats-the-score`) zawiera tylko `compose.yaml` i `.env`.
+
+Pierwsze wdrożenie: `./deploy.sh` wgra obraz i `.env.example`, po czym zatrzyma się z prośbą o `.env`:
+
 ```bash
-git clone <repo> whats-the-score && cd whats-the-score
-cp .env.local.example .env
-nano .env        # RESEND_API_KEY, EMAIL_FROM
+ssh vps
+sudo cp /opt/whats-the-score/.env.example /opt/whats-the-score/.env
+sudo chmod 600 /opt/whats-the-score/.env
+sudo nano /opt/whats-the-score/.env      # RESEND_API_KEY, EMAIL_FROM
 ```
+
+Następnie lokalnie `./deploy.sh --image whats-the-score:<wersja>` (komunikat podaje gotowe polecenie).
 
 Zmienne:
 
@@ -30,22 +39,45 @@ Zmienne:
 |------------------|-------------------------|-------------------------------------------------------------|
 | `RESEND_API_KEY` | –                       | Klucz API Resend (`re_...`)                                 |
 | `EMAIL_FROM`     | `What's The Score? <no-reply@whatsthescore.art>` | Nadawca e-maili                    |
-| `DATABASE_PATH`  | `/data/wts.db` (w obrazie) | Ścieżka do pliku SQLite – w Dockerze nie zmieniaj        |
+| `DATABASE_PATH`  | `/data/wts.db` (w obrazie) | Ścieżka do pliku SQLite – w Dockerze nie ustawiaj        |
 | `COOKIE_SECURE`  | `true` w produkcji      | Ustaw `false` tylko do testów po czystym `http://`          |
+| `WTS_IMAGE`      | `whats-the-score:latest` | Uruchamiany obraz – ustawia go `deploy.sh`                 |
 
-## 3. Uruchomienie
+## 3. Wdrożenie (`deploy.sh`)
 
-```bash
-docker compose up -d --build
-docker compose logs -f          # "Ready", migracje schematu wykonują się same przy starcie
-curl http://127.0.0.1:3000/api/health   # {"status":"ok"}
-```
-
-Aktualizacja do nowej wersji:
+Lokalnie, w katalogu repozytorium, jednorazowo utwórz `deploy.local.env` (poza gitem):
 
 ```bash
-git pull && docker compose up -d --build
+WTS_SSH=deploy@vps.example.pl     # albo alias z ~/.ssh/config
+# WTS_REMOTE_DIR=/opt/whats-the-score
+# WTS_REMOTE_SUDO=                # pusty, gdy użytkownik SSH jest w grupie docker i może pisać w katalogu wdrożenia
+# WTS_PLATFORM=linux/arm64        # dla serwera ARM
 ```
+
+Każde wdrożenie:
+
+```bash
+./deploy.sh              # kolejny numer: v1.0.3 → v1.0.4
+./deploy.sh v1.1.0       # konkretny numer (wyższy od ostatniego)
+./deploy.sh --help       # pozostałe opcje
+```
+
+Skrypt buduje obraz `whats-the-score:<wersja>` z bieżącego commita, przesyła go po SSH, robi kopię bazy
+(`/data/wts.db.pre-deploy`), podmienia kontener i czeka na stan *healthy*. Dopiero po udanym wdrożeniu tworzy
+tag gita `v<wersja>` i wypycha go do `origin`. Pierwszy tag bierze numer z `package.json`. Wersja jest widoczna
+w aplikacji (Ustawienia → O aplikacji).
+
+Na serwerze zostają 3 ostatnie obrazy — powrót do poprzedniej wersji bez budowania:
+
+```bash
+./deploy.sh --image whats-the-score:1.0.3
+```
+
+Stan na serwerze: `cd /opt/whats-the-score && sudo docker compose ps` / `sudo docker compose logs -f`.
+
+Przejście z dotychczasowego wdrożenia z klonu repozytorium (`docker compose up -d --build` w `~/whats-the-score`):
+skopiuj `.env` do katalogu wdrożenia i usuń z niego `DATABASE_PATH`, jeśli tam jest. Nazwa projektu Compose
+jest stała (`whats-the-score`), więc nowy kontener użyje tego samego wolumenu z danymi.
 
 Kontener słucha tylko na `127.0.0.1:3000`. Przed nim musi stać reverse proxy z TLS, np. **Caddy**
 (`/etc/caddy/Caddyfile`):
@@ -79,9 +111,9 @@ Skrypt odmówi zapisu do bazy, która ma już użytkowników. Następnie wgraj p
 (podmiana usuwa też pliki `-wal`/`-shm` pustej bazy i ustawia właściciela na użytkownika `node`):
 
 ```bash
-scp data/wts.db vps:~/whats-the-score/import.db
+scp data/wts.db vps:/tmp/import.db
 ssh vps
-cd ~/whats-the-score
+cd /opt/whats-the-score && sudo mv /tmp/import.db . && sudo -s
 docker compose stop app
 docker compose run --rm --no-deps -u root -v "$PWD/import.db:/import/wts.db" --entrypoint sh app -c \
   'rm -f /data/wts.db /data/wts.db-wal /data/wts.db-shm && cp /import/wts.db /data/wts.db && chown node:node /data/wts.db'
@@ -102,3 +134,18 @@ docker compose cp app:/data/backup.db ./backup-$(date +%F).db
 ```
 
 Warto wpiąć to w crona (np. codziennie) i trzymać kopie poza serwerem.
+
+## 6. Odtworzenie kopii sprzed wdrożenia
+
+`deploy.sh` przed każdą podmianą kontenera zapisuje `/data/wts.db.pre-deploy`. Gdy nowa wersja zmieniła
+schemat bazy i trzeba wrócić do poprzedniej:
+
+```bash
+cd /opt/whats-the-score && sudo -s
+docker compose stop app
+docker compose run --rm --no-deps -u root --entrypoint sh app -c \
+  'cd /data && rm -f wts.db-wal wts.db-shm && cp wts.db.pre-deploy wts.db && chown node:node wts.db'
+exit
+```
+
+Potem lokalnie `./deploy.sh --image whats-the-score:<poprzednia wersja>`.

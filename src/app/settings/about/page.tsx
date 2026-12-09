@@ -24,7 +24,8 @@ function AboutSettingsContent() {
   const { t } = useLanguage();
   const [expandedSection, setExpandedSection] = useState<string | null>(null);
   const [authorProfile, setAuthorProfile] = useState<{nickname: string, avatarSeed: string | null} | null>(null);
-  const version = pkg.version;
+  // Wersja z tagu gita, wkompilowana przy budowaniu obrazu (deploy.sh); lokalnie — z package.json.
+  const version = process.env.NEXT_PUBLIC_APP_VERSION || pkg.version;
 
   useEffect(() => {
     async function loadAuthor() {

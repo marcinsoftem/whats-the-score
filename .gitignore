@@ -48,3 +48,7 @@ next-env.d.ts
 
 # local SQLite database
 /data/
+!/deploy/.env.example
+
+# deploy.sh – lokalna konfiguracja (cel SSH itp.)
+/deploy.local.env

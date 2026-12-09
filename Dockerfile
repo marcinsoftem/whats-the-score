@@ -12,7 +12,10 @@ FROM node:22-alpine AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-ENV NEXT_TELEMETRY_DISABLED=1
+# Wersja z tagu gita (deploy.sh) — wkompilowana w bundle klienta, widoczna w Ustawienia → O aplikacji.
+ARG APP_VERSION=""
+ENV NEXT_TELEMETRY_DISABLED=1 \
+    NEXT_PUBLIC_APP_VERSION=$APP_VERSION
 RUN npm run build
 
 # ---- runtime: minimal image with only the standalone output

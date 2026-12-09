@@ -1,7 +1,12 @@
+# Stała nazwa projektu: wolumen wts-data (whats-the-score_wts-data) jest ten sam niezależnie od katalogu,
+# z którego uruchamiany jest compose (lokalny klon repozytorium albo katalog wdrożenia na serwerze).
+name: whats-the-score
+
 services:
   app:
     build: .
-    image: whats-the-score:latest
+    # WTS_IMAGE ustawia deploy.sh w .env na serwerze (np. whats-the-score:1.2.0); lokalnie — :latest.
+    image: ${WTS_IMAGE:-whats-the-score:latest}
     container_name: whats-the-score
     restart: unless-stopped
     # Published only on localhost – put a reverse proxy with TLS (Caddy, nginx, Traefik) in front.
