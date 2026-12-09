@@ -1,31 +1,18 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { createClient } from '@/lib/supabase/client'
+import { useSession } from '@/lib/auth/SessionContext'
 import { Home as HomeIcon, Trophy, Users, User as UserIcon, LogOut, MoreHorizontal, BarChart3 } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
 import { useLanguage } from '@/lib/i18n/LanguageContext'
 
 export default function Navbar() {
-  const [session, setSession] = useState<any>(null)
+  const { user: session, signOut } = useSession()
   const pathname = usePathname()
   const router = useRouter()
-  const supabase = createClient()
   const { language, setLanguage, t } = useLanguage()
   const [pendingPath, setPendingPath] = useState<string | null>(null)
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session)
-    })
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session)
-    })
-
-    return () => subscription.unsubscribe()
-  }, [supabase])
 
   useEffect(() => {
     // Clear pending path when navigation completes
@@ -33,7 +20,7 @@ export default function Navbar() {
   }, [pathname])
 
   const handleLogout = async () => {
-    await supabase.auth.signOut()
+    await signOut()
     router.push('/login')
   }
 

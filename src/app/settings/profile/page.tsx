@@ -3,7 +3,8 @@
 import AuthGuard from "@/components/auth/AuthGuard";
 import { ChevronLeft, Save, RefreshCcw, Loader2, Check } from "lucide-react";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
+import { useSession } from "@/lib/auth/SessionContext";
+import { updateMyProfile } from "@/lib/actions/players";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { useState, useEffect } from "react";
 import { APP_CONFIG } from "@/lib/config";
@@ -18,7 +19,7 @@ export default function ProfileSettingsPage() {
 
 function ProfileSettingsContent() {
   const { t } = useLanguage();
-  const supabase = createClient();
+  const { user, refresh } = useSession();
   const [nickname, setNickname] = useState("");
   const [avatarSeed, setAvatarSeed] = useState("");
   const [isSaving, setIsSaving] = useState(false);
@@ -27,35 +28,22 @@ function ProfileSettingsContent() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
-    async function loadProfile() {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) {
-        setIsLoading(false);
-        return;
-      }
-
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', user.id)
-        .single();
-      
-      if (profile) {
-        setNickname(profile.nickname || "");
-        if (profile.avatar_url) {
-          try {
-            const url = new URL(profile.avatar_url);
-            const seed = url.searchParams.get('seed');
-            if (seed) setAvatarSeed(seed);
-          } catch (e) {
-            setAvatarSeed(user.id);
-          }
-        }
-      }
+    if (!user) {
       setIsLoading(false);
+      return;
     }
-    loadProfile();
-  }, [supabase]);
+    setNickname(user.nickname || "");
+    if (user.avatarUrl) {
+      try {
+        const url = new URL(user.avatarUrl);
+        const seed = url.searchParams.get('seed');
+        if (seed) setAvatarSeed(seed);
+      } catch (e) {
+        setAvatarSeed(user.id);
+      }
+    }
+    setIsLoading(false);
+  }, [user?.id]);
 
   // Handle saving...
   const handleUpdateProfile = async () => {
@@ -65,43 +53,16 @@ function ProfileSettingsContent() {
     setSaveSuccess(false);
 
     try {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) throw new Error("No user");
+      const avatarUrl = APP_CONFIG.avatars.generateUrl(avatarSeed);
+      const result = await updateMyProfile(nickname, avatarUrl);
 
-      const { data: existing } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('type', 'real')
-        .ilike('nickname', nickname)
-        .neq('id', user.id)
-        .maybeSingle();
-      
-      if (existing) {
-        setProfileError(t.players.alreadyExists);
+      if (!result.ok) {
+        setProfileError(result.error === 'exists' ? t.players.alreadyExists : t.players.saveError);
         setIsSaving(false);
         return;
       }
 
-      const avatarUrl = APP_CONFIG.avatars.generateUrl(avatarSeed);
-
-      const { error: pError } = await supabase
-        .from('profiles')
-        .update({
-          nickname,
-          avatar_url: avatarUrl
-        })
-        .eq('id', user.id);
-      
-      if (pError) throw pError;
-
-      const { error: aError } = await supabase.auth.updateUser({
-        data: {
-          nickname,
-          avatar_url: avatarUrl
-        }
-      });
-
-      if (aError) throw aError;
+      await refresh();
 
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3000);

@@ -3,7 +3,7 @@
 import AuthGuard from "@/components/auth/AuthGuard";
 import { ChevronLeft, Check } from "lucide-react";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
+import { setLanguagePreference } from "@/lib/auth/actions";
 import { useLanguage, LanguagePreference } from "@/lib/i18n/LanguageContext";
 
 export default function LanguageSettingsPage() {
@@ -16,16 +16,10 @@ export default function LanguageSettingsPage() {
 
 function LanguageSettingsContent() {
   const { t, userPreference, setLanguage } = useLanguage();
-  const supabase = createClient();
 
   const handleLanguageChange = async (newPref: LanguagePreference) => {
     setLanguage(newPref);
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user) {
-      await supabase.auth.updateUser({
-        data: { language: newPref }
-      });
-    }
+    await setLanguagePreference(newPref).catch(err => console.error('Error saving language:', err));
   };
 
   const languages = [

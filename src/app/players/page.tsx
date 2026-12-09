@@ -4,7 +4,8 @@ import { useState, useEffect } from "react";
 import { ChevronLeft, UserPlus, Loader2, Pencil, Trash2, AlertTriangle, Shield, CheckCircle2, Search, Star } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { useSession } from "@/lib/auth/SessionContext";
+import { getPlayersData, setFavorite, deleteVirtualPlayer, profileHasMatches } from "@/lib/actions/players";
 import AuthGuard from "@/components/auth/AuthGuard";
 
 import { Preloader } from "@/components/ui/Preloader";
@@ -22,7 +23,6 @@ function PlayersPageContent() {
   const { t } = useLanguage();
   const [players, setPlayers] = useState<any[]>([]);
   const [favIds, setFavIds] = useState<string[]>([]);
-  const [matches, setMatches] = useState<any[]>([]);
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [isLoaded, setIsLoaded] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -32,38 +32,24 @@ function PlayersPageContent() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [hasHistory, setHasHistory] = useState(false);
   const router = useRouter();
-  const supabase = createClient();
+  const { user } = useSession();
 
   useEffect(() => {
     async function init() {
       // 1. Get current user
-      const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
       const standardizedUser = {
         id: user.id,
-        nickname: user.user_metadata?.nickname || user.email?.split('@')[0] || 'Ty',
+        nickname: user.nickname,
         type: 'real'
       };
       setCurrentUser(standardizedUser);
 
       try {
-        // 2. Fetch favorites
-        const { data: favorites } = await supabase
-          .from('user_favorites')
-          .select('profile_id')
-          .eq('user_id', user.id);
-        
-        if (favorites) {
-          setFavIds(favorites.map(f => f.profile_id));
-        }
-
-        // 3. Fetch all profiles from Supabase
-        const { data: profiles, error: profilesError } = await supabase
-          .from('profiles')
-          .select('*');
-        
-        if (profilesError) throw profilesError;
+        // 2. Fetch favorites and selectable profiles
+        const { profiles, favoriteIds } = await getPlayersData();
+        setFavIds(favoriteIds);
 
         if (profiles) {
           const allPlayers = profiles
@@ -85,15 +71,6 @@ function PlayersPageContent() {
           );
           setPlayers(sortedPlayers);
         }
-
-        // 4. Fetch Matches from Supabase
-        const { data: dbMatches, error: matchesError } = await supabase
-          .from('matches')
-          .select('*, player1:player1_id(*), player2:player2_id(*)');
-        
-        if (!matchesError && dbMatches) {
-          setMatches(dbMatches);
-        }
       } catch (err) {
         console.error('Error fetching data:', err);
       }
@@ -101,7 +78,7 @@ function PlayersPageContent() {
       setIsLoaded(true);
     }
     init();
-  }, []);
+  }, [user?.id]);
 
   const toggleFavorite = async (profileId: string) => {
     if (!currentUser) return;
@@ -109,17 +86,10 @@ function PlayersPageContent() {
     const isFav = favIds.includes(profileId);
     
     try {
+      await setFavorite(profileId, !isFav);
       if (isFav) {
-        await supabase
-          .from('user_favorites')
-          .delete()
-          .eq('user_id', currentUser.id)
-          .eq('profile_id', profileId);
         setFavIds(prev => prev.filter(id => id !== profileId));
       } else {
-        await supabase
-          .from('user_favorites')
-          .insert({ user_id: currentUser.id, profile_id: profileId });
         setFavIds(prev => [...prev, profileId]);
       }
     } catch (err) {
@@ -127,13 +97,16 @@ function PlayersPageContent() {
     }
   };
 
-  const handleDeleteClick = (player: any) => {
+  const handleDeleteClick = async (player: any) => {
     setDeleteId(player.id);
     
-    // Check if player has match history in the fetched matches
-    const historyFound = matches.some(match => 
-      match.player1_id === player.id || match.player2_id === player.id
-    );
+    // Check if player has match history
+    let historyFound = false;
+    try {
+      historyFound = await profileHasMatches(player.id);
+    } catch (err) {
+      console.error('Error checking match history:', err);
+    }
     
     setHasHistory(historyFound);
     setShowDeleteConfirm(true);
@@ -143,17 +116,12 @@ function PlayersPageContent() {
     if (!deleteId) return;
 
     try {
-      const { error } = await supabase
-        .from('profiles')
-        .delete()
-        .eq('id', deleteId);
-      
-      if (error) throw error;
+      await deleteVirtualPlayer(deleteId);
 
       setPlayers(prev => prev.filter(p => p.id !== deleteId));
     } catch (err: any) {
       console.error('Error deleting player:', err);
-      alert("Błąd usuwania gracza: " + (err.message || "Błąd RLS lub kluczy obcych. Sprawdź nowe instrukcje w implementation_plan.md"));
+      alert("Błąd usuwania gracza: " + (err.message || "Błąd serwera"));
     } finally {
       setShowDeleteConfirm(false);
       setDeleteId(null);

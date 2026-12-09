@@ -9,7 +9,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import pkg from "@/../package.json";
 
 import { PwaInstallationSteps } from "@/components/pwa/PwaInstallationSteps";
-import { createClient } from "@/lib/supabase/client";
+import { getProfile } from "@/lib/actions/players";
 import { APP_CONFIG } from "@/lib/config";
 
 export default function AboutSettingsPage() {
@@ -25,16 +25,11 @@ function AboutSettingsContent() {
   const [expandedSection, setExpandedSection] = useState<string | null>(null);
   const [authorProfile, setAuthorProfile] = useState<{nickname: string, avatarSeed: string | null} | null>(null);
   const version = pkg.version;
-  const supabase = createClient();
 
   useEffect(() => {
     async function loadAuthor() {
-      const { data } = await supabase
-        .from('profiles')
-        .select('nickname, avatar_url')
-        .eq('id', APP_CONFIG.author.profileId)
-        .single();
-        
+      const data = await getProfile(APP_CONFIG.author.profileId).catch(() => null);
+
       if (data) {
         let seed = null;
         if (data.avatar_url) {
@@ -52,7 +47,7 @@ function AboutSettingsContent() {
       }
     }
     loadAuthor();
-  }, [supabase]);
+  }, []);
 
   const toggleSection = (section: string) => {
     setExpandedSection(expandedSection === section ? null : section);

@@ -1,72 +1,104 @@
-# Dokumentacja wdrożeniowa projektu "What's The Score?"
+# Wdrożenie "What's The Score?" na VPS (Docker + SQLite)
 
-Niniejszy poradnik zawiera kompletne, krokowe instrukcje pozwalające wdrożyć bezproblemowo całą architekturę aplikacji (baza danych, uwierzytelnianie, wysyłkę e-maili i hosting Frontendowy).
+Aplikacja działa jako **jeden kontener** (Next.js w trybie `standalone`). Dane są w pliku SQLite
+w wolumenie `/data`, e-maile (kody potwierdzające rejestrację i reset hasła) wysyła **Resend**.
 
-## Struktura folderu `deploy`
-*   `/database` - zawiera pliki `*.sql` z modelem bazy danych, podstawowymi procedurami oraz politykami (RLS).
-*   `/emails` - zawiera zaawansowane szablony HTML wykorzystywane podczas potwierdzania rejestracji oraz resetowania hasła (zgodne z aktualnym motywem aplikacji).
-
----
-
-## 1. Konfiguracja bazy danych: Supabase
-
-### Krok 1: Nowy projekt
-1. Zaloguj się na stronę [Supabase](https://app.supabase.com) i utwórz nową organizację oraz projekt powiązany z "What's The Score?".
-2. Wybierz region bazodanowy w zależności od lokalizacji Twoich użytkowników (preferowane: Frankfurt ew. Londyn).
-3. Po wygenerowaniu projektu, przejdź do sekcji **Project Settings -> API** i skopiuj klucze: `Project URL` oraz `anon public`. Podepniesz je na Vercelu na dalszym etapie.
-
-### Krok 2: Import struktury bazy (Schemat SQL)
-1. Udaj się do zakładki **SQL Editor** po lewej stronie.
-2. Otwórz pliki migracyjne z folderu `deploy/database`. Zaleca się zacząć od pełnego importu z `full_schema.sql` (lub plików z chronologią `01_...`, jeśli takowe posiadasz).
-3. Jeżeli w plikach konfiguracyjnych są inne schematy jak `tournament_schema.sql` lub zaktualizowane restrykcje, wykonaj je jeden po drugim.
-
-### Krok 3: Ustawienia Autoryzacji i Emaili (Supabase Auth)
-1. Przejdź do zakładki **Authentication -> URL Configuration** i dodaj w *Site URL* swoją produkcyjną domenę na Vercel (np. `https://whatsthescore.art`). W *Redirect URLs* powinieneś dodatkowo uwiarygodnić wildcard, dodając np. `https://whatsthescore.art/**`.
-2. Udaj się do zakładki **Authentication -> Configuration -> Email Templates**. Skonfiguruj dwie konkretne zakładki:
-    *   **Confirm Signup**: Zmień tryb wysyłki jeśli to konieczne (kod PIN). Kod z pliku `deploy/emails/email_template_confirm_signup.html` wklej w całości jako "Message body". A w Subject polecać się wpisać coś w stylu "Potwierdź swój e-mail".
-    *   **Reset Password**: Odnajdź plik `deploy/emails/email_template_reset_password.html` i wklej jego treść HTML. Subject: "Zresetuj hasło - What's The Score?".
-
-*(Jeżeli wiadomości e-mail z podstawowego Supabase lądują w spamie u użytkowników, zobacz na Krok 4 poniżej, aby wykorzystać profesjonalne bramki e-mail. Jest on szczególnie polecany do wdrożeń komercyjnych).*
-
----
-
-## 2. Poczta produkcyjna: Resend SMTP (Opcjonalnie, ale mocno polecane)
-
-Ta sekcja eliminuje lądowanie e-maili z weryfikacją z domeny `supabase.co` do folderu Spam, za pomocą zewnętrznego dostawcy poczty (np. Resend).
-
-1. Zarejestruj się w [Resend.com](https://resend.com) i w zakładce *Domains* zweryfikuj swoją nową domenę przez rekordy DNS (dodanie kluczy MX, SPF i DKIM u Twojego dostawcy / Vercel Domains).
-2. W wygenerowanej liście *API Keys*, utwórz klucz dający uprawnienia z nazwą np. `WTS_Production_Supabase`. Skopiuj wygenerowany token, gdyż pojawi się tylko raz.
-3. Wracamy do panelu **Supabase -> Authentication -> SMTP Settings**:
-    *   Włącz opcję *Enable Custom SMTP* (`ON`).
-    *   **Sender address**: `no-reply@twojadomena.pl` (Email zweryfikowany z Resend).
-    *   **Sender name**: `What's The Score?` (Wyświetla się na liście e-maili użytkownika).
-    *   **Host**: `smtp.resend.com`
-    *   **Port**: `465` (SSL) lub `587` (TLS).
-    *   **User**: `resend` (to słowo musi być wpisane dosłownie tak!).
-    *   **Pass**: Twój wykopiony przed chwilą API Key z Resend zaczynający się od `re_...`.
-4. Gotowe, autoryzacyjne weryfikacje przebiegają pod Twoją docelową marką.
-
----
-
-## 3. Konfiguracja domeny webowej i hosting Frontendowy: Vercel
-
-### Krok 1: Wpięcie repozytorium GitHub do Vercela
-1. Utwórz nowe konto na stronie [Vercel](https://vercel.com/) (rekomendowany darmowy plan do zastosowań na powiadomienia hobbystyczne/niskoruchomych projektów, Vercel jest autorem rameworka Next.js stosowanego w projekcie).
-2. Kliknij `Add New -> Project` z panelu Dashboard Vercel'a. Zaimportuj połączenie ze swoim repo.
-3. Z listy "Framework Preset" Vercel automatycznie powiniem wyodrębnić **Next.js**. Jako główny folder użyj domyślnego katalogu kompilacji `./`.
-
-### Krok 2: Deployment i Zmienne Środowiskowe
-Nie klikaj od razu przycisku "Deploy". Rozwiń dolne menu `Environment Variables` (Zmienne Konfiguracyjne) i utwórz nowo dodane pozycje (pobrane w punkcie 1, kroku 1 Supabase):
-
-```env
-NEXT_PUBLIC_SUPABASE_URL=twoj_url_supabase
-NEXT_PUBLIC_SUPABASE_ANON_KEY=twoj_anon_klucz_publiczny_supabase
+```
+Internet ──TLS──▶ reverse proxy (Caddy / nginx) ──▶ 127.0.0.1:3000 ──▶ kontener whats-the-score ──▶ /data/wts.db
 ```
 
-*(Uwaga: w tych polach nie używaj cudzysłowów ani znaków ukośników ukończeniowych dla url - wpisuj tekst naturalnie. Ułatwi to odczyt ze startowego configu).*
+## 1. Resend
 
-4. Teraz wciśnij "Deploy". Vercel odetnie pakiet środowiskowy z logiką, zbuduje pliki produkcyjne `PWA` i skonfiguruje publiczną ścieżkę do strony głównej.
+1. W [Resend](https://resend.com) → *Domains* zweryfikuj domenę (rekordy SPF/DKIM u dostawcy DNS).
+2. W *API Keys* utwórz klucz z uprawnieniem **Sending access** (np. `wts-production`).
+3. Adres nadawcy (`EMAIL_FROM`) musi być w zweryfikowanej domenie.
 
-*(Wiedz: Zdecydowane zmiany na obiekcie i funkcjonalności mogą nastąpić po edycji np. integracji Dicebear'a oraz awatarów w pliku centralnym `src/lib/config.ts`).*
+Bez `RESEND_API_KEY` aplikacja nie wysyła poczty, tylko wypisuje kody do logów kontenera
+(`docker logs whats-the-score`) – wygodne lokalnie, **nie** do produkcji.
 
-Po udanym Deployment'cie upewnij się, że przetestujesz rejestrację, aby zapewnić, że tabele `profiles`, procedury dla nowych użytkowników z Supabase i triggery dla logowania działają bez zarzutu - w razie potrzeb powróć do tabeli RLS w Twojej bazie by wyśledzić errory. Powodzenia.
+## 2. Konfiguracja na serwerze
+
+```bash
+git clone <repo> whats-the-score && cd whats-the-score
+cp .env.local.example .env
+nano .env        # RESEND_API_KEY, EMAIL_FROM
+```
+
+Zmienne:
+
+| Zmienna          | Domyślnie               | Opis                                                        |
+|------------------|-------------------------|-------------------------------------------------------------|
+| `RESEND_API_KEY` | –                       | Klucz API Resend (`re_...`)                                 |
+| `EMAIL_FROM`     | `What's The Score? <no-reply@whatsthescore.art>` | Nadawca e-maili                    |
+| `DATABASE_PATH`  | `/data/wts.db` (w obrazie) | Ścieżka do pliku SQLite – w Dockerze nie zmieniaj        |
+| `COOKIE_SECURE`  | `true` w produkcji      | Ustaw `false` tylko do testów po czystym `http://`          |
+
+## 3. Uruchomienie
+
+```bash
+docker compose up -d --build
+docker compose logs -f          # "Ready", migracje schematu wykonują się same przy starcie
+curl http://127.0.0.1:3000/api/health   # {"status":"ok"}
+```
+
+Aktualizacja do nowej wersji:
+
+```bash
+git pull && docker compose up -d --build
+```
+
+Kontener słucha tylko na `127.0.0.1:3000`. Przed nim musi stać reverse proxy z TLS, np. **Caddy**
+(`/etc/caddy/Caddyfile`):
+
+```
+whatsthescore.art {
+    reverse_proxy 127.0.0.1:3000
+}
+```
+
+Caddy sam pobierze certyfikat Let's Encrypt. Proxy musi przekazywać nagłówek `Host`
+(Caddy i typowa konfiguracja nginx z `proxy_set_header Host $host;` to robią) – Next.js
+porównuje go z `Origin` przy server actions.
+
+## 4. Migracja danych z Supabase (jednorazowo)
+
+Skrypt kopiuje użytkowników (razem z hashami haseł bcrypt – **hasła pozostają bez zmian**),
+profile, mecze, turnieje, medale i ulubionych. Identyfikatory są zachowane.
+
+Uruchom lokalnie (Node ≥ 22.18):
+
+```bash
+npm ci
+# Supabase → Project Settings → Database → Connection string → "Session pooler"
+SUPABASE_DB_URL="postgresql://postgres.<ref>:<hasło>@aws-0-<region>.pooler.supabase.com:5432/postgres" \
+DATABASE_PATH=./data/wts.db \
+npm run import:supabase
+```
+
+Skrypt odmówi zapisu do bazy, która ma już użytkowników. Następnie wgraj plik do wolumenu na VPS
+(podmiana usuwa też pliki `-wal`/`-shm` pustej bazy i ustawia właściciela na użytkownika `node`):
+
+```bash
+scp data/wts.db vps:~/whats-the-score/import.db
+ssh vps
+cd ~/whats-the-score
+docker compose stop app
+docker compose run --rm --no-deps -u root -v "$PWD/import.db:/import/wts.db" --entrypoint sh app -c \
+  'rm -f /data/wts.db /data/wts.db-wal /data/wts.db-shm && cp /import/wts.db /data/wts.db && chown node:node /data/wts.db'
+docker compose start app
+rm import.db
+```
+
+Konta bez potwierdzonego e-maila po imporcie dalej wymagają kodu – przy logowaniu można
+poprosić o nowy („Wyślij kod ponownie”).
+
+## 5. Kopie zapasowe
+
+SQLite w trybie WAL – nie kopiuj samego pliku podczas pracy aplikacji, użyj API backupu:
+
+```bash
+docker compose exec app node -e "require('better-sqlite3')('/data/wts.db').backup('/data/backup.db').then(()=>console.log('ok'))"
+docker compose cp app:/data/backup.db ./backup-$(date +%F).db
+```
+
+Warto wpiąć to w crona (np. codziennie) i trzymać kopie poza serwerem.

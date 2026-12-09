@@ -1,7 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { createClient, isConfigured } from '@/lib/supabase/client'
+import { requestPasswordReset, verifyRecoveryCode } from '@/lib/auth/actions'
+import { useSession } from '@/lib/auth/SessionContext'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Mail, Loader2, Globe, ArrowLeft, CheckCircle2 } from 'lucide-react'
@@ -15,7 +16,7 @@ export default function ForgotPasswordPage() {
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
   const [verificationLoading, setVerificationLoading] = useState(false)
-  const supabase = createClient()
+  const { refresh } = useSession()
   const router = useRouter()
 
   const handleResetRequest = async (e: React.FormEvent) => {
@@ -29,16 +30,14 @@ export default function ForgotPasswordPage() {
     setLoading(true)
     setError(null)
 
-    if (!isConfigured()) {
-      setError(t.auth.emailConfigError)
-      setLoading(false)
-      return
-    }
+    const result = await requestPasswordReset(email).catch(() => ({ ok: false as const, error: 'generic' as const }))
 
-    const { error: resetError } = await supabase.auth.resetPasswordForEmail(email)
-
-    if (resetError) {
-      setError(resetError.message)
+    if (!result.ok) {
+      const messages: Record<string, string> = {
+        rateLimit: t.auth.errors.rateLimit,
+        invalidEmail: t.auth.errors.invalidEmail,
+      }
+      setError(messages[result.error] || t.auth.errors.generic)
       setLoading(false)
     } else {
       setSuccess(true)
@@ -53,16 +52,13 @@ export default function ForgotPasswordPage() {
     setVerificationLoading(true)
     setError(null)
     
-    const { error } = await supabase.auth.verifyOtp({
-      email,
-      token: otp,
-      type: 'recovery',
-    })
+    const result = await verifyRecoveryCode(email, otp).catch(() => ({ ok: false as const, error: 'generic' as const }))
 
-    if (error) {
-      setError(t.auth.invalidCodeError)
+    if (!result.ok) {
+      setError(result.error === 'rateLimit' ? t.auth.errors.rateLimit : t.auth.invalidCodeError)
       setVerificationLoading(false)
     } else {
+      await refresh()
       router.push('/login/reset-password')
     }
   }

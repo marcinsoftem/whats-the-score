@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, Suspense } from 'react'
-import { createClient, isConfigured } from '@/lib/supabase/client'
+import { signUp } from '@/lib/auth/actions'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { UserPlus, Loader2, FastForward, CheckCircle2, Globe, Eye, EyeOff } from 'lucide-react'
@@ -21,7 +21,6 @@ function RegisterContent() {
   const [isSuccess, setIsSuccess] = useState(false)
   const router = useRouter()
   const searchParams = useSearchParams()
-  const supabase = createClient()
 
   const inviteId = searchParams.get('invite_id')
   const inviteNickname = searchParams.get('nickname')
@@ -32,7 +31,7 @@ function RegisterContent() {
     if (inviteSeed) setAvatarSeed(inviteSeed)
   }, [inviteNickname, inviteSeed])
 
-  // migrateMatches function removed - now handled by DB trigger handle_new_user with invite_id
+  // Invited virtual player history is taken over server-side by the signUp action (invite_id)
 
   const validateStep1 = () => {
     setError(null);
@@ -66,107 +65,40 @@ function RegisterContent() {
     setLoading(true)
     setError(null)
 
-    // Check if nickname already exists
-    try {
-      // Check if any REAL user already has this nickname
-      const { data: realProfiles, error: checkError } = await supabase
-        .from('profiles')
-        .select('id')
-        .eq('type', 'real')
-        .ilike('nickname', nickname);
-
-      if (checkError) throw checkError;
-
-      if (realProfiles && realProfiles.length > 0) {
-        setError('To imię jest już zajęte przez innego zarejestrowanego użytkownika.');
-        setLoading(false);
-        return;
-      }
-
-      // If we have an invite_id, we should also check if that nickname is already 
-      // taken by another virtual profile (though multiple virtual are allowed, 
-      // we only want to ensure no conflicts during conversion if needed).
-      // Actually, since virtual players can have same names, we just proceed.
-    } catch (err) {
-      console.error('Pre-registration check failed:', err);
-    }
-
-    // Check if Supabase is configured
-    if (!isConfigured()) {
-      setError(t.auth.emailConfigError)
-      setLoading(false)
-      return
-    }
-
     const avatarUrl = APP_CONFIG.avatars.generateUrl(avatarSeed)
 
-    const isValidUUID = (id: string | null) => {
-      if (!id) return false;
-      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      return uuidRegex.test(id);
-    };
+    try {
+      // Creates the account + profile (taking over the invited virtual player, if any)
+      // and e-mails a 6-digit confirmation code.
+      const result = await signUp({
+        email,
+        password,
+        nickname,
+        avatarUrl,
+        language,
+        inviteId,
+      })
 
-    const cleanInviteId = isValidUUID(inviteId) ? inviteId : null;
-    console.log('Registering with:', { email, nickname, cleanInviteId });
-
-    const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        emailRedirectTo: `${window.location.origin}/auth/callback`,
-        data: {
-          nickname,
-          avatar_url: avatarUrl,
-          type: 'real',
-          language: language,
-          invite_id: cleanInviteId, // Passed to DB trigger for automated claiming
-        },
-      },
-    })
-
-    if (signUpData?.user) {
-      // 1. Sprawdzenie dla potwiewrdzonych maili (Supabase zwraca puste identities)
-      if (signUpData.user.identities && signUpData.user.identities.length === 0) {
-        setError(t.auth.errors.emailTaken)
+      if (!result.ok) {
+        const messages: Record<string, string> = {
+          emailTaken: t.auth.errors.emailTaken,
+          nicknameTaken: t.auth.errors.nicknameTaken,
+          rateLimit: t.auth.errors.rateLimit,
+          invalidEmail: t.auth.errors.invalidEmail,
+          passwordTooShort: t.auth.errors.passwordTooShort,
+          nicknameInvalid: t.players.nicknameCharLimit,
+        }
+        setError(messages[result.error] || t.auth.errors.generic)
         setLoading(false)
         return
       }
 
-      // 2. Sprawdzenie dla niepotwierdzonych maili (Supabase "odświeża" token i updated_at)
-      if (signUpData.user.created_at && signUpData.user.updated_at) {
-        const createdTime = new Date(signUpData.user.created_at).getTime();
-        const updatedTime = new Date(signUpData.user.updated_at).getTime();
-        
-        // Jeżeli updated_at jest nowszy o ponad 3 sekundy niż created_at,
-        // oznacza to, że konto istniało już w bazie (mimo że niepotwierdzone).
-        if (updatedTime - createdTime > 3000) {
-          setError(t.auth.errors.emailTaken)
-          setLoading(false)
-          return
-        }
-      }
-    }
-
-    if (signUpError) {
-      console.error('Registration error details:', signUpError);
-      
-      let errorMessage = t.auth.errors.generic;
-      const lowerError = signUpError.message.toLowerCase();
-      
-      if (lowerError.includes('rate limit')) {
-        errorMessage = t.auth.errors.rateLimit;
-      } else if (lowerError.includes('already exists') || lowerError.includes('registered')) {
-        errorMessage = t.auth.errors.emailTaken;
-      } else {
-        errorMessage = signUpError.message;
-      }
-      
-      setError(errorMessage)
-      setLoading(false)
-    } else {
       setIsSuccess(true)
-      setLoading(false)
+    } catch (err) {
+      console.error('Registration error details:', err)
+      setError(t.auth.errors.generic)
     }
+    setLoading(false)
   }
 
   if (isSuccess) {

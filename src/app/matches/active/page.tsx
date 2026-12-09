@@ -8,7 +8,9 @@ import { Player } from "@/types";
 import { ChevronLeft, Save, Trash2, Pencil, Calendar, Loader2, Lock, LockOpen, Crown } from "lucide-react";
 
 import { useSearchParams, useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { useSession } from "@/lib/auth/SessionContext";
+import { getPlayersData } from "@/lib/actions/players";
+import { getMatch, saveMatch, deleteMatch, resetMatch } from "@/lib/actions/matches";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { Preloader } from "@/components/ui/Preloader";
 
@@ -65,28 +67,24 @@ function MatchPageContent() {
   const [isPersisted, setIsPersisted] = useState(false);
   const [isTournamentOrganizer, setIsTournamentOrganizer] = useState(false);
 
-  const supabase = createClient();
+  const { user } = useSession();
 
-  // Load players and state from Supabase on mount
+  // Load players and match state on mount
   useEffect(() => {
     async function init() {
       // 1. Get current user
-      const { data: { user } } = await supabase.auth.getUser();
-      const standardizedUser = user ? {
+      if (!user) return;
+      const standardizedUser = {
         id: user.id,
-        nickname: user.user_metadata?.nickname || user.email?.split('@')[0] || 'Ty',
-        avatarUrl: user.user_metadata?.avatar_url,
+        nickname: user.nickname,
+        avatarUrl: user.avatarUrl,
         type: 'real'
-      } : { id: 'anon', nickname: 'Ty', type: 'real' };
+      };
       setCurrentUser(standardizedUser);
 
-      // 2. Fetch all profiles from Supabase
+      // 2. Fetch selectable profiles
       try {
-        const { data: profiles, error: profilesError } = await supabase
-          .from('profiles')
-          .select('*');
-        
-        if (profilesError) throw profilesError;
+        const { profiles } = await getPlayersData();
 
         if (profiles) {
           const playersList = profiles
@@ -107,24 +105,18 @@ function MatchPageContent() {
 
         // 3. Load Match Data
         if (editId) {
-          const { data: matchToEdit, error: matchError } = await supabase
-            .from('matches')
-            .select('*, match_games(*)')
-            .eq('id', editId)
-            .single();
+          const matchToEdit = await getMatch(editId);
 
-          if (!matchError && matchToEdit) {
+          if (matchToEdit) {
             setMatchId(matchToEdit.id);
             setMatchDate(matchToEdit.timestamp.split('T')[0]);
             const formattedGames = (matchToEdit.match_games || [])
-              .sort((a: any, b: any) => a.game_index - b.game_index)
               .map((g: any) => ({ p1: g.p1_score, p2: g.p2_score }));
             
-            // Re-fetch players to ensure we have full objects
-            const { data: p1, error: p1Error } = await supabase.from('profiles').select('*').eq('id', matchToEdit.player1_id).single();
-            const { data: p2, error: p2Error } = await supabase.from('profiles').select('*').eq('id', matchToEdit.player2_id).single();
+            const p1 = matchToEdit.player1;
+            const p2 = matchToEdit.player2;
             
-            if (p1Error || p2Error || !p1 || !p2) {
+            if (!p1 || !p2) {
               console.error('Match is orphaned (players deleted). Redirecting...');
               router.push('/');
               return;
@@ -154,10 +146,7 @@ function MatchPageContent() {
             
             if (isTournamentMatch) {
               setMatchTournamentId(matchToEdit.tournament_id);
-              const { data: tourn } = await supabase.from('tournaments')
-                .select('created_by, status, created_at')
-                .eq('id', matchToEdit.tournament_id)
-                .single();
+              const tourn = matchToEdit.tournament;
               
               if (tourn) {
                 const isOrganizer = tourn.created_by === standardizedUser.id;
@@ -199,7 +188,7 @@ function MatchPageContent() {
       setIsLoaded(true);
     }
     init();
-  }, [editId]);
+  }, [editId, user?.id]);
 
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -217,53 +206,23 @@ function MatchPageContent() {
       setSaveError(null);
       const isSwapped = player1?.id !== currentUser?.id && player2?.id === currentUser?.id;
 
-      // 1. Save main match record
-      const matchData: any = {
+      if (isDeletingRef.current) {
+        console.warn('Autosave: Aborted before save');
+        return;
+      }
+
+      // Save match record and all its games in one transaction (scores are computed server-side)
+      await saveMatch({
         id: matchId,
         player1_id: isSwapped ? player2.id : player1.id,
         player2_id: isSwapped ? player1.id : player2.id,
-        score1: games.filter(g => (isSwapped ? g.p2 > g.p1 : g.p1 > g.p2)).length,
-        score2: games.filter(g => (isSwapped ? g.p1 > g.p2 : g.p2 > g.p1)).length,
         timestamp: new Date(matchDate).toISOString(),
-        created_by: currentUser?.id === 'anon' || !currentUser?.id ? null : currentUser?.id
-      };
-      if (matchTournamentId) matchData.tournament_id = matchTournamentId;
-
-      console.log('Saving match to Supabase:', matchData);
-
-      if (isDeletingRef.current) {
-        console.warn('Autosave: Aborted before upsert');
-        return;
-      }
-      const { error: matchError } = await supabase
-        .from('matches')
-        .upsert(matchData);
-      
-      if (matchError) throw matchError;
-
-      // 2. Save games
-      // First delete existing games for this match to ensure synchronization
-      const { error: delError } = await supabase.from('match_games').delete().eq('match_id', matchId);
-      if (delError) throw delError;
-
-      if (games.length > 0) {
-        const gamesData = games.map((g, i) => ({
-          match_id: matchId,
-          game_index: i,
+        tournament_id: matchTournamentId,
+        games: games.map(g => ({
           p1_score: isSwapped ? g.p2 : g.p1,
           p2_score: isSwapped ? g.p1 : g.p2
-        }));
-
-        if (isDeletingRef.current) {
-          console.warn('Autosave: Aborted before games insert');
-          return;
-        }
-        const { error: gamesError } = await supabase
-          .from('match_games')
-          .insert(gamesData);
-        
-        if (gamesError) throw gamesError;
-      }
+        }))
+      });
 
       setIsPersisted(true);
       // Removed: Tournament matches no longer lock automatically after for first save 
@@ -275,7 +234,7 @@ function MatchPageContent() {
       localStorage.setItem('wts_active_match', JSON.stringify(state));
     } catch (err: any) {
       console.error('Error saving match to DB:', err);
-      setSaveError(`${err.message}${err.hint ? ` (Hint: ${err.hint})` : ''}${err.details ? ` [${err.details}]` : ''}` || t.matches.active.syncError);
+      setSaveError(err?.message || t.matches.active.syncError);
     } finally {
       setIsSaving(false);
       saveInProgressRef.current = false;
@@ -380,43 +339,10 @@ function MatchPageContent() {
       
       console.log('Match Detail: Explicitly deleting match with ID:', matchId);
       
-      // Step 1: Verification
-      const { data: check, error: checkError } = await supabase.from('matches').select('id').eq('id', matchId).maybeSingle();
-      if (checkError) console.error('Verification error:', checkError);
-      if (!check) {
+      // Tournament match: reset to pending. Regular match: full delete (games are removed with it).
+      const done = matchTournamentId ? await resetMatch(matchId) : await deleteMatch(matchId);
+      if (!done) {
         throw new Error(`Nie znaleziono meczu w bazie danych (MatchID: ${matchId.substring(0,8)})`);
-      }
-
-      // Step 2: Clear Results or Delete Record
-      if (matchTournamentId) {
-        // Tournament match: reset to pending
-        console.log('Match Detail: Resetting tournament match to pending...');
-        
-        // Delete Games
-        const { error: gError } = await supabase.from('match_games').delete().eq('match_id', matchId);
-        if (gError) throw gError;
-
-        // Reset scores in match record
-        const { error: mUpdateError } = await supabase
-          .from('matches')
-          .update({ score1: 0, score2: 0 })
-          .eq('id', matchId);
-        if (mUpdateError) throw mUpdateError;
-
-        console.log('Tournament match reset successfully');
-      } else {
-        // Regular match: full delete
-        console.log('Match Detail: Explicitly deleting regular match record...');
-        
-        // Step 2: Delete Games
-        const { error: gError } = await supabase.from('match_games').delete().eq('match_id', matchId);
-        if (gError) throw gError;
-        console.log('Games deleted successfully');
-
-        // Step 3: Delete Match
-        const { error: mError } = await supabase.from('matches').delete().eq('id', matchId);
-        if (mError) throw mError;
-        console.log('Match record deleted successfully');
       }
       
       localStorage.removeItem('wts_active_match');

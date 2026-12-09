@@ -7,7 +7,10 @@ import Link from "next/link";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { PlayerCard } from "@/components/player/PlayerCard";
-import { createClient } from "@/lib/supabase/client";
+import { useSession } from "@/lib/auth/SessionContext";
+import { getPlayersData } from "@/lib/actions/players";
+import { listMyMatches, deleteMatch } from "@/lib/actions/matches";
+import { listMyTournaments, createTournament } from "@/lib/actions/tournaments";
 import AuthGuard from "@/components/auth/AuthGuard";
 import { Preloader } from "@/components/ui/Preloader";
 
@@ -32,47 +35,27 @@ function HomeContent() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [activeTournaments, setActiveTournaments] = useState<any[]>([]);
   const [isCreatingTournament, setIsCreatingTournament] = useState(false);
-  const supabase = createClient();
+  const { user } = useSession();
 
   useEffect(() => {
     async function init() {
       // 1. Get current user
-      const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
       const userPlayer = {
         id: user.id,
-        nickname: user.user_metadata?.nickname || user.email?.split('@')[0] || 'Ty',
+        nickname: user.nickname,
         type: 'real',
-        avatarUrl: user.user_metadata?.avatar_url
+        avatarUrl: user.avatarUrl
       };
       setCurrentUser(userPlayer);
 
-      // 2. Load Profiles & Matches from Supabase
+      // 2. Load Profiles & Matches
       try {
         setError(null);
 
-        // Fetch favorites for this user
-        const { data: favorites } = await supabase
-          .from('user_favorites')
-          .select('profile_id')
-          .eq('user_id', user.id);
-
-        const favIds = (favorites || []).map(f => f.profile_id);
-
-        const { data: profiles, error: pError } = await supabase.from('profiles').select('*');
-
-        // Filter by current user
-        const { data: dbMatches, error: mError } = await supabase
-          .from('matches')
-          .select('*, player1:player1_id(*), player2:player2_id(*), match_games(*)')
-          .or(`player1_id.eq.${user.id},player2_id.eq.${user.id}`)
-          .order('created_at', { ascending: false })
-          .order('timestamp', { ascending: false })
-          .limit(5);
-
-        if (pError) throw pError;
-        if (mError) throw mError;
+        const { profiles, favoriteIds: favIds } = await getPlayersData();
+        const dbMatches = await listMyMatches({ limit: 5 });
 
         if (profiles) {
           const userNickLower = userPlayer.nickname.trim().toLowerCase();
@@ -100,7 +83,6 @@ function HomeContent() {
               const shouldSwap = m.player2_id === user.id;
 
               const games = (m.match_games || [])
-                .sort((a: any, b: any) => a.game_index - b.game_index)
                 .map((g: any) => ({
                   p1: shouldSwap ? g.p2_score : g.p1_score,
                   p2: shouldSwap ? g.p1_score : g.p2_score
@@ -127,13 +109,8 @@ function HomeContent() {
         }
 
         // Load active tournaments
-        const { data: tourns } = await supabase
-          .from('tournaments')
-          .select('*, tournament_participants(profile_id, profiles:profile_id(id, nickname, avatar_url))')
-          .eq('status', 'active')
-          .or(`created_by.eq.${user.id}`)
-          .order('created_at', { ascending: false });
-        setActiveTournaments(tourns || []);
+        const tourns = await listMyTournaments({ activeOnly: true });
+        setActiveTournaments(tourns);
 
       } catch (err: any) {
         console.error('Error fetching dashboard data:', err);
@@ -143,7 +120,7 @@ function HomeContent() {
       setIsLoaded(true);
     }
     init();
-  }, []);
+  }, [user?.id]);
 
   const togglePlayer = (id: string) => {
     setSelectedIds(prev =>
@@ -179,46 +156,10 @@ function HomeContent() {
       const dateStr = now.toLocaleDateString('pl-PL', { day: '2-digit', month: 'short', year: 'numeric' });
       const tournamentName = `Turniej ${dateStr}`;
 
-      // Create tournament
-      const { data: tournament, error: tError } = await supabase
-        .from('tournaments')
-        .insert({ created_by: currentUser.id, name: tournamentName, status: 'active' })
-        .select()
-        .single();
+      // Creates the tournament, participants (selected + organizer) and round-robin matches
+      const tournamentId = await createTournament(tournamentName, selectedIds);
 
-      if (tError || !tournament) throw tError || new Error('Tournament creation failed');
-
-      // All participants = selectedIds + organizer (current user)
-      const allParticipantIds = [currentUser.id, ...selectedIds].filter((id, idx, arr) => arr.indexOf(id) === idx);
-
-      // Insert participants
-      await supabase.from('tournament_participants').insert(
-        allParticipantIds.map(pid => ({ tournament_id: tournament.id, profile_id: pid }))
-      );
-
-      // Generate round-robin matches (each vs each)
-      const matchInserts = [];
-      for (let i = 0; i < allParticipantIds.length; i++) {
-        for (let j = i + 1; j < allParticipantIds.length; j++) {
-          matchInserts.push({
-            id: crypto.randomUUID(),
-            player1_id: allParticipantIds[i],
-            player2_id: allParticipantIds[j],
-            score1: 0,
-            score2: 0,
-            tournament_id: tournament.id,
-            timestamp: new Date().toISOString(),
-            created_by: currentUser.id
-          });
-        }
-      }
-
-      if (matchInserts.length > 0) {
-        const { error: mError } = await supabase.from('matches').insert(matchInserts);
-        if (mError) throw mError;
-      }
-
-      router.push(`/tournaments/${tournament.id}?from=home`);
+      router.push(`/tournaments/${tournamentId}?from=home`);
     } catch (err: any) {
       console.error('Error creating tournament:', err);
       alert('Nie udało się utworzyć turnieju: ' + err.message);
@@ -229,8 +170,8 @@ function HomeContent() {
 
   const handleDeleteMatch = async (matchId: string) => {
     try {
-      const { error } = await supabase.from('matches').delete().eq('id', matchId);
-      if (error) throw error;
+      const deleted = await deleteMatch(matchId);
+      if (!deleted) throw new Error('Match not found');
       setMatches(prev => prev.filter(m => m.id !== matchId));
     } catch (err) {
       console.error('Error deleting match:', err);

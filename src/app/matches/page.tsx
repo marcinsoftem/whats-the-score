@@ -5,7 +5,9 @@ import { ChevronLeft, Trophy, Pencil, Trash2, Crown, Lock } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
+import { useSession } from "@/lib/auth/SessionContext";
+import { listMyMatches, deleteMatch } from "@/lib/actions/matches";
+import { listMyTournaments } from "@/lib/actions/tournaments";
 
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { Preloader } from "@/components/ui/Preloader";
@@ -32,25 +34,17 @@ function MatchesListContent() {
   const [isLoaded, setIsLoaded] = useState(false);
   const [currentUser, setCurrentUser] = useState<any>(null);
 
-  const supabase = createClient();
+  const { user } = useSession();
 
   useEffect(() => {
     async function init() {
       try {
-        const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
 
         setCurrentUser({ id: user.id });
 
-        // Load regular matches (no tournament)
-        const { data: dbMatches, error } = await supabase
-          .from('matches')
-          .select('*, player1:player1_id(*), player2:player2_id(*), match_games(*)')
-          .or(`player1_id.eq.${user.id},player2_id.eq.${user.id}`)
-          .order('created_at', { ascending: false })
-          .order('timestamp', { ascending: false });
-
-        if (error) throw error;
+        // Load matches
+        const dbMatches = await listMyMatches();
 
         if (dbMatches) {
           const formattedMatches = dbMatches
@@ -58,7 +52,6 @@ function MatchesListContent() {
               const shouldSwap = m.player2_id === user.id;
 
               const games = (m.match_games || [])
-                .sort((a: any, b: any) => a.game_index - b.game_index)
                 .map((g: any) => ({
                   p1: shouldSwap ? g.p2_score : g.p1_score,
                   p2: shouldSwap ? g.p1_score : g.p2_score
@@ -85,53 +78,19 @@ function MatchesListContent() {
         }
 
         // Load tournaments (participated or organized)
-        const { data: tourns } = await supabase
-          .from('tournaments')
-          .select('*, tournament_participants(profile_id, profiles:profile_id(id, nickname, avatar_url))')
-          .or(`created_by.eq.${user.id}`)
-          .order('created_at', { ascending: false });
-
-        // Also fetch tournaments where user is participant but not creator
-        const { data: participantTourns } = await supabase
-          .from('tournament_participants')
-          .select('tournament_id')
-          .eq('profile_id', user.id);
-
-        const participantTournIds = (participantTourns || []).map((p: any) => p.tournament_id);
-        const allTournIds = [...new Set([...(tourns || []).map((t: any) => t.id), ...participantTournIds])];
-
-        if (allTournIds.length > 0) {
-          const { data: allTourns } = await supabase
-            .from('tournaments')
-            .select('*, tournament_participants(profile_id, profiles:profile_id(id, nickname, avatar_url))')
-            .in('id', allTournIds)
-            .order('created_at', { ascending: false });
-          setTournaments(allTourns || []);
-        } else {
-          setTournaments(tourns || []);
-        }
+        setTournaments(await listMyTournaments());
       } catch (err) {
         console.error('Error fetching matches:', err);
       }
       setIsLoaded(true);
     }
     init();
-  }, []);
+  }, [user?.id]);
 
   const handleDeleteMatch = async (matchId: string) => {
     try {
-      const { error: mError } = await supabase.from('matches').delete().eq('id', matchId);
-
-      if (mError) {
-        if (mError.code === '23503') {
-          const { error: gError } = await supabase.from('match_games').delete().eq('match_id', matchId);
-          if (gError) throw gError;
-          const { error: mError2 } = await supabase.from('matches').delete().eq('id', matchId);
-          if (mError2) throw mError2;
-        } else {
-          throw mError;
-        }
-      }
+      const deleted = await deleteMatch(matchId);
+      if (!deleted) throw new Error('Match not found');
 
       setMatches(prev => prev.filter(m => m.id !== matchId));
     } catch (err: any) {

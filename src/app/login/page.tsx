@@ -1,7 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { createClient, isConfigured } from '@/lib/supabase/client'
+import { signIn, verifySignupCode, resendSignupCode } from '@/lib/auth/actions'
+import { useSession } from '@/lib/auth/SessionContext'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { LogIn, Loader2, Globe, Eye, EyeOff, ArrowLeft, CheckCircle2 } from 'lucide-react'
@@ -20,7 +21,7 @@ export default function LoginPage() {
   const [verificationLoading, setVerificationLoading] = useState(false)
   const [resendLoading, setResendLoading] = useState(false)
   const router = useRouter()
-  const supabase = createClient()
+  const { refresh } = useSession()
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -34,40 +35,26 @@ export default function LoginPage() {
     setLoading(true)
     setError(null)
 
-    // Check if Supabase is configured
-    if (!isConfigured()) {
-      setError(t.auth.emailConfigError)
-      setLoading(false)
-      return
-    }
+    const result = await signIn(email, password).catch(() => ({ ok: false as const, error: 'generic' as const }))
 
-    const { error: signInError } = await supabase.auth.signInWithPassword({
-      email,
-      password,
-    })
-
-    if (signInError) {
-      let errorMessage = t.auth.errors.generic;
-      const lowerError = signInError.message.toLowerCase();
-      
-      if (lowerError.includes('invalid login credentials')) {
-        errorMessage = t.auth.errors.invalidCredentials;
-      } else if (lowerError.includes('email not confirmed')) {
+    if (!result.ok) {
+      if (result.error === 'emailNotConfirmed') {
         setShowOtpView(true);
         setError(null);
         setLoading(false);
         return;
-      } else if (lowerError.includes('rate limit')) {
-        errorMessage = t.auth.errors.rateLimit;
-      } else if (lowerError.includes('email format')) {
-        errorMessage = t.auth.errors.invalidEmail;
       }
-      
-      setError(errorMessage)
+
+      const messages: Record<string, string> = {
+        invalidCredentials: t.auth.errors.invalidCredentials,
+        rateLimit: t.auth.errors.rateLimit,
+        invalidEmail: t.auth.errors.invalidEmail,
+      }
+      setError(messages[result.error] || t.auth.errors.generic)
       setLoading(false)
     } else {
+      await refresh()
       router.push('/')
-      router.refresh()
     }
   }
 
@@ -79,18 +66,14 @@ export default function LoginPage() {
     setError(null)
     setSuccessMsg(null)
     
-    const { data, error } = await supabase.auth.verifyOtp({
-      email,
-      token: otp,
-      type: 'signup',
-    })
+    const result = await verifySignupCode(email, otp).catch(() => ({ ok: false as const, error: 'generic' as const }))
 
-    if (error) {
-      setError(t.auth.invalidCodeError)
+    if (!result.ok) {
+      setError(result.error === 'rateLimit' ? t.auth.errors.rateLimit : t.auth.invalidCodeError)
       setVerificationLoading(false)
     } else {
+      await refresh()
       router.push('/')
-      router.refresh()
     }
   }
 
@@ -99,13 +82,10 @@ export default function LoginPage() {
     setError(null)
     setSuccessMsg(null)
 
-    const { error } = await supabase.auth.resend({
-      type: 'signup',
-      email,
-    })
+    const result = await resendSignupCode(email).catch(() => ({ ok: false as const, error: 'generic' as const }))
 
-    if (error) {
-      setError(error.message)
+    if (!result.ok) {
+      setError(result.error === 'rateLimit' ? t.auth.errors.rateLimit : t.auth.errors.generic)
     } else {
       setSuccessMsg(t.auth.codeResent)
     }

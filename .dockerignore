@@ -1,0 +1,14 @@
+.git
+.idea
+.next
+node_modules
+data
+docs
+deploy
+*.md
+*.bak
+.env*
+!.env.local.example
+Dockerfile
+compose.yaml
+npm-debug.log*

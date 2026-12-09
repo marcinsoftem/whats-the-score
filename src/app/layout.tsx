@@ -27,15 +27,20 @@ export const metadata: Metadata = {
 import Navbar from "@/components/layout/Navbar";
 import { LanguageProvider } from "@/lib/i18n/LanguageContext";
 import { PwaPrompt } from "@/components/ui/PwaPrompt";
+import { SessionProvider } from "@/lib/auth/SessionContext";
+import { getSessionUser } from "@/lib/auth/session";
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const user = await getSessionUser();
+
   return (
     <html lang="pl">
       <body className="antialiased min-h-screen pb-20">
+        <SessionProvider initialUser={user}>
         <LanguageProvider>
           <main className="max-w-md mx-auto px-4 pt-6">
             {children}
@@ -44,6 +49,7 @@ export default function RootLayout({
           <PwaPrompt />
           <Navbar />
         </LanguageProvider>
+        </SessionProvider>
       </body>
     </html>
   );

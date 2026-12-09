@@ -3,7 +3,8 @@
 import AuthGuard from "@/components/auth/AuthGuard";
 import { ChevronLeft, Trophy, Target, TrendingUp, Activity, Loader2, BarChart3 } from "lucide-react";
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/client";
+import { useSession } from "@/lib/auth/SessionContext";
+import { listMyMatches, getMyMedalCounts } from "@/lib/actions/matches";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -29,23 +30,18 @@ function StatsContent() {
   const [medals, setMedals] = useState<{ gold: number; silver: number; bronze: number }>({ gold: 0, silver: 0, bronze: 0 });
   const [activeHelp, setActiveHelp] = useState<{ title: string; desc: string } | null>(null);
   
-  const supabase = createClient();
+  const { user } = useSession();
 
   useEffect(() => {
     async function fetchStats() {
       try {
-        const { data: { user } } = await supabase.auth.getUser();
         if (!user) return;
         setCurrentUser(user);
 
-        const { data: matches, error } = await supabase
-          .from('matches')
-          .select('*, player1:player1_id(id, nickname, avatar_url), player2:player2_id(id, nickname, avatar_url), match_games(*)')
-          .or(`player1_id.eq.${user.id},player2_id.eq.${user.id}`)
-          .order('timestamp', { ascending: false })
-          .order('created_at', { ascending: false });
+        const matches = (await listMyMatches()).sort((a, b) =>
+          b.timestamp.localeCompare(a.timestamp) || b.created_at.localeCompare(a.created_at)
+        );
 
-        if (error) throw error;
         if (matches) {
           setAllMatches(matches);
           
@@ -59,17 +55,7 @@ function StatsContent() {
           setOpponents(Array.from(oppsMap.values()));
         }
 
-        const { data: medalsData } = await supabase
-          .from('tournament_medals')
-          .select('medal')
-          .eq('profile_id', user.id);
-        if (medalsData) {
-          const counts = medalsData.reduce((acc: any, m: any) => {
-            acc[m.medal] = (acc[m.medal] || 0) + 1;
-            return acc;
-          }, { gold: 0, silver: 0, bronze: 0 });
-          setMedals(counts);
-        }
+        setMedals(await getMyMedalCounts());
       } catch (err) {
         console.error('Error fetching stats:', err);
       } finally {
@@ -78,7 +64,7 @@ function StatsContent() {
     }
 
     fetchStats();
-  }, [supabase]);
+  }, [user?.id]);
 
   useEffect(() => {
     if (allMatches.length === 0 || !currentUser) return;

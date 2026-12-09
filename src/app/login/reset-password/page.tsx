@@ -1,7 +1,8 @@
 'use client'
 
 import { useState, useEffect, Suspense } from 'react'
-import { createClient } from '@/lib/supabase/client'
+import { updatePassword } from '@/lib/auth/actions'
+import { useSession } from '@/lib/auth/SessionContext'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { Key, Loader2, Globe, Eye, EyeOff, CheckCircle2 } from 'lucide-react'
@@ -17,17 +18,13 @@ function ResetPasswordContent() {
   const [success, setSuccess] = useState(false)
   
   const router = useRouter()
-  const supabase = createClient()
+  const { user, refresh } = useSession()
 
   useEffect(() => {
-    const checkSession = async () => {
-      const { data } = await supabase.auth.getSession()
-      if (!data.session && !success) {
-        router.replace('/login')
-      }
+    if (!user && !success) {
+      router.replace('/login')
     }
-    checkSession()
-  }, [supabase.auth, router, success])
+  }, [user, router, success])
 
   const handleResetPassword = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -45,21 +42,20 @@ function ResetPasswordContent() {
     setLoading(true)
     setError(null)
 
-    const { error: resetError } = await supabase.auth.updateUser({
-      password: password
-    })
+    const result = await updatePassword(password).catch(() => ({ ok: false as const, error: 'generic' as const }))
 
-    if (resetError) {
-      let errorMessage = resetError.message;
-      if (resetError.message.toLowerCase().includes('should be different from the old password')) {
-        errorMessage = t.auth.errors.samePassword;
+    if (!result.ok) {
+      const messages: Record<string, string> = {
+        samePassword: t.auth.errors.samePassword,
+        passwordTooShort: t.auth.errors.passwordTooShort,
       }
-      setError(errorMessage)
+      setError(messages[result.error] || t.auth.errors.generic)
       setLoading(false)
     } else {
+      // The password change signs the user out on all devices
       setSuccess(true)
       setLoading(false)
-      await supabase.auth.signOut()
+      await refresh()
     }
   }
 

@@ -4,7 +4,8 @@ import { useState, useEffect, Suspense } from "react";
 import { ChevronLeft, UserPlus, Loader2, RefreshCcw, Save, Copy, Check, Share2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { createClient, isConfigured } from "@/lib/supabase/client";
+import { useSession } from "@/lib/auth/SessionContext";
+import { getProfile, createVirtualPlayer, updateVirtualPlayer } from "@/lib/actions/players";
 import AuthGuard from "@/components/auth/AuthGuard";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { Preloader } from "@/components/ui/Preloader";
@@ -22,51 +23,37 @@ function AddPlayerContent() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const router = useRouter();
   const searchParams = useSearchParams();
-  const supabase = createClient();
+  const { user } = useSession();
   const editId = searchParams.get('id');
   const from = searchParams.get('from');
   const backUrl = from === 'players' ? '/players' : '/';
 
   useEffect(() => {
-    async function getUser() {
-      const { data: { user } } = await supabase.auth.getUser();
-      const standardizedUser = user ? {
-        id: user.id,
-        nickname: user.user_metadata?.nickname || user.email?.split('@')[0] || 'Ty',
-        type: 'real'
-      } : { id: 'anon', nickname: 'Ty', type: 'real' };
-      setCurrentUser(standardizedUser);
+    if (user) {
+      setCurrentUser({ id: user.id, nickname: user.nickname, type: 'real' });
     }
-    getUser();
     setMounted(true);
     // If not editing, generate a random seed immediately
     if (!editId) {
       setAvatarSeed(crypto.randomUUID());
     }
-  }, [editId]);
+  }, [editId, user?.id]);
 
   useEffect(() => {
     if (!mounted || !currentUser) return;
     
     async function loadPlayer() {
       if (editId) {
-        const { data: player, error } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', editId)
-          .single();
+        const player = await getProfile(editId).catch(() => null);
 
-        if (error) {
-          console.error('Error fetching player:', error);
+        if (!player) {
+          console.error('Error fetching player:', editId);
           router.push("/players");
           return;
         }
         
-        // Ownership check: allow if no owner (legacy), if owner is 'anon' (shared on device), or if current user matches
-        const isGuest = currentUser?.id === 'anon';
-        const isOwner = isGuest 
-          ? (!player?.owner_id || player?.owner_id === 'anon')
-          : (player?.owner_id === currentUser.id);
+        // Ownership check
+        const isOwner = player.owner_id === currentUser.id;
 
         if (player && player.type === 'virtual' && isOwner) {
           setNickname(player.nickname);
@@ -109,12 +96,6 @@ function AddPlayerContent() {
     setLoading(true);
     setError(null);
 
-    if (!isConfigured()) {
-      setError(t.players.supabaseConfigError);
-      setLoading(false);
-      return;
-    }
-    
     if (!currentUser) {
       setError(t.players.waitingForUserData);
       setLoading(false);
@@ -122,61 +103,15 @@ function AddPlayerContent() {
     }
     async function savePlayer() {
       const avatarUrl = APP_CONFIG.avatars.generateUrl(avatarSeed);
-      const cleanNickLower = cleanNick.toLowerCase();
 
-      if (isEdit) {
-        const { error: updateError } = await supabase
-          .from('profiles')
-          .update({
-            nickname: cleanNick,
-            avatar_url: avatarUrl
-          })
-          .eq('id', editId);
-        
-        if (updateError) throw updateError;
-      } else {
-        // Check if virtual player with same nick exists for this owner
-        const { data: existing, error: checkError } = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('owner_id', currentUser.id === 'anon' ? null : currentUser.id)
-          .eq('type', 'virtual')
-          .ilike('nickname', cleanNick)
-          .maybeSingle();
+      const result = isEdit && editId
+        ? await updateVirtualPlayer(editId, cleanNick, avatarUrl)
+        : await createVirtualPlayer(cleanNick, avatarUrl); // also adds the player to favorites
 
-        if (checkError) {
-          console.error('Error checking existing player:', checkError);
-          // Don't throw here, just log and continue or handle specifically
-        }
-
-        if (existing) {
-          setError(t.players.alreadyExists);
-          setLoading(false);
-          return;
-        }
-
-        const { data: newProfile, error: insertError } = await supabase
-          .from('profiles')
-          .insert({
-            nickname: cleanNick,
-            type: 'virtual',
-            owner_id: currentUser.id === 'anon' ? null : currentUser.id,
-            avatar_url: avatarUrl
-          })
-          .select()
-          .single();
-        
-        if (insertError) throw insertError;
-
-        // Auto-favorite the new player
-        if (newProfile && currentUser.id !== 'anon') {
-          await supabase
-            .from('user_favorites')
-            .insert({
-              user_id: currentUser.id,
-              profile_id: newProfile.id
-            });
-        }
+      if (!result.ok) {
+        setError(result.error === 'exists' ? t.players.alreadyExists : t.players.saveError);
+        setLoading(false);
+        return;
       }
 
       setLoading(false);
@@ -185,12 +120,7 @@ function AddPlayerContent() {
 
     savePlayer().catch(err => {
       console.error('Database error saving player:', err);
-      // Construct a more descriptive error message if DB returns hints/details
-      const dbError = err?.message || t.players.saveError;
-      const dbHint = err?.hint ? ` (Hint: ${err.hint})` : '';
-      const dbDetails = err?.details ? ` [${err.details}]` : '';
-      
-      setError(`${dbError}${dbHint}${dbDetails}`);
+      setError(err?.message || t.players.saveError);
       setLoading(false);
     });
   };

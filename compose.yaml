@@ -1,0 +1,16 @@
+services:
+  app:
+    build: .
+    image: whats-the-score:latest
+    container_name: whats-the-score
+    restart: unless-stopped
+    # Published only on localhost – put a reverse proxy with TLS (Caddy, nginx, Traefik) in front.
+    ports:
+      - "127.0.0.1:3000:3000"
+    env_file:
+      - .env
+    volumes:
+      - wts-data:/data
+
+volumes:
+  wts-data:

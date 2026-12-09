@@ -4,7 +4,8 @@ import { useState, useEffect } from "react";
 import { ChevronLeft, Trophy, Loader2, CheckCircle2, Crown, Lock, LockOpen, Shield, Play, Glasses, Star, Trash2, AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { useSession } from "@/lib/auth/SessionContext";
+import { getTournament, finishTournament, reopenTournament, deleteTournament } from "@/lib/actions/tournaments";
 import AuthGuard from "@/components/auth/AuthGuard";
 import { Preloader } from "@/components/ui/Preloader";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
@@ -41,46 +42,21 @@ function TournamentContent() {
   const [isDeleting, setIsDeleting] = useState(false);
 
 
-  const supabase = createClient();
+  const { user } = useSession();
 
   useEffect(() => {
     async function init() {
-      const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
       setCurrentUser(user);
 
       try {
-        // Load tournament
-        const { data: tourn } = await supabase
-          .from("tournaments")
-          .select("*")
-          .eq("id", tournamentId)
-          .single();
-        if (!tourn) { router.push("/"); return; }
-        setTournament(tourn);
-
-        // Load participants
-        const { data: parts } = await supabase
-          .from("tournament_participants")
-          .select("profile_id, profiles:profile_id(*)")
-          .eq("tournament_id", tournamentId);
-        setParticipants((parts || []).map((p: any) => p.profiles));
-
-        // Load matches
-        const { data: ms } = await supabase
-          .from("matches")
-          .select("*, player1:player1_id(*), player2:player2_id(*), match_games(*)")
-          .eq("tournament_id", tournamentId)
-          .order("created_at", { ascending: true });
-        setMatches(ms || []);
-
-        // Load medals (if finished)
-        if (tourn.status === "finished") {
-          const { data: meds } = await supabase
-            .from("tournament_medals")
-            .select("*, profile:profile_id(*)")
-            .eq("tournament_id", tournamentId);
-          setMedals(meds || []);
+        const data = await getTournament(tournamentId);
+        if (!data) { router.push("/"); return; }
+        setTournament(data.tournament);
+        setParticipants(data.participants);
+        setMatches(data.matches);
+        if (data.tournament.status === "finished") {
+          setMedals(data.medals);
         }
       } catch (err) {
         console.error("Error loading tournament:", err);
@@ -89,7 +65,7 @@ function TournamentContent() {
       setIsLoaded(true);
     }
     init();
-  }, [tournamentId]);
+  }, [tournamentId, user?.id]);
 
   const computeLeaderboard = () => {
     const scores: Record<string, { profile: any; wins: number; draws: number; losses: number; played: number; totalMatches: number; smallScored: number; smallConceded: number }> = {};
@@ -229,36 +205,8 @@ function TournamentContent() {
     setIsDeleting(true);
 
     try {
-      // 1. Get all match IDs for this tournament
-      const matchIds = matches.map(m => m.id);
-
-      // 2. Delete games for all those matches first
-      if (matchIds.length > 0) {
-        await supabase
-          .from('match_games')
-          .delete()
-          .in('match_id', matchIds);
-        
-        // 3. Delete the matches
-        await supabase
-          .from('matches')
-          .delete()
-          .eq('tournament_id', tournamentId);
-      }
-
-      // 4. Delete participants
-      await supabase
-        .from('tournament_participants')
-        .delete()
-        .eq('tournament_id', tournamentId);
-
-      // 5. Delete the tournament itself
-      const { error: tError } = await supabase
-        .from('tournaments')
-        .delete()
-        .eq('id', tournamentId);
-
-      if (tError) throw tError;
+      // Deletes the tournament with all its matches, participants and medals
+      await deleteTournament(tournamentId);
 
       router.push('/');
     } catch (err: any) {
@@ -279,27 +227,14 @@ function TournamentContent() {
     try {
       const board = computeLeaderboard();
       const medalTypes = ["gold", "silver", "bronze"] as const;
-      const medalInserts = board.slice(0, 3).map((entry, i) => ({
-        tournament_id: tournamentId,
+      const podium = board.slice(0, 3).map((entry, i) => ({
         profile_id: entry.profile.id,
         medal: medalTypes[i],
       }));
 
-      // Delete old medals if any (to allow re-ending)
-      await supabase.from("tournament_medals").delete().eq("tournament_id", tournamentId);
-
-      if (medalInserts.length > 0) {
-        await supabase.from("tournament_medals").insert(medalInserts);
-      }
-
-      await supabase.from("tournaments").update({ status: "finished" }).eq("id", tournamentId);
-
-      // Reload
-      const { data: meds } = await supabase
-        .from("tournament_medals")
-        .select("*, profile:profile_id(*)")
-        .eq("tournament_id", tournamentId);
-      setMedals(meds || []);
+      // Replaces old medals (to allow re-ending) and marks the tournament as finished
+      const meds = await finishTournament(tournamentId, podium);
+      setMedals(meds);
       setTournament((prev: any) => ({ ...prev, status: "finished" }));
     } catch (err) {
       console.error("Error ending tournament:", err);
@@ -315,7 +250,7 @@ function TournamentContent() {
     
     try {
       if (newStatus === "active") {
-        await supabase.from("tournaments").update({ status: "active" }).eq("id", tournamentId);
+        await reopenTournament(tournamentId);
         setTournament((prev: any) => ({ ...prev, status: "active" }));
       } else {
         await handleEndTournament();

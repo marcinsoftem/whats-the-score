@@ -59,7 +59,6 @@ export const translations = {
       copyInviteLink: "KOPIUJ LINK DO REJESTRACJI",
       copied: "SKOPIOWANO!",
       waitingForUserData: "Czekam na dane użytkownika...",
-      supabaseConfigError: "Błąd: Supabase nie jest skonfigurowany. Sprawdź zmienne środowiskowe.",
       saveError: "Błąd zapisu gracza. Upewnij się, że schemat bazy jest poprawny.",
       filters: {
         all: "Wszystkie",
@@ -115,7 +114,6 @@ export const translations = {
       nextStep: "DALEJ",
       createAccountButton: "STWÓRZ KONTO",
       signInButton: "ZALOGUJ SIĘ",
-      emailConfigError: "Błąd konfiguracji Supabase. Na Vercel upewnij się, że masz dodane zmienne NEXT_PUBLIC_SUPABASE_URL oraz NEXT_PUBLIC_SUPABASE_ANON_KEY (z przedrostkiem NEXT_PUBLIC_).",
       errors: {
         invalidCredentials: "Nieprawidłowy e-mail lub hasło",
         emailNotConfirmed: "Adres e-mail nie został jeszcze potwierdzony",
@@ -125,6 +123,7 @@ export const translations = {
         passwordTooShort: "Hasło musi mieć co najmniej 6 znaków",
         samePassword: "Nowe hasło musi różnić się od poprzedniego",
         emailTaken: "Ten adres e-mail jest już zarejestrowany. Przejdź do logowania.",
+        nicknameTaken: "To imię jest już zajęte przez innego zarejestrowanego użytkownika.",
       },
       forgotPassword: "Zapomniałeś hasła?",
       forgotPasswordTitle: "ODZYSKAJ HASŁO",
@@ -306,7 +305,6 @@ export const translations = {
       copyInviteLink: "COPY REGISTRATION LINK",
       copied: "COPIED!",
       waitingForUserData: "Waiting for user data...",
-      supabaseConfigError: "Error: Supabase is not configured. Check environment variables.",
       saveError: "Error saving player. Ensure the database schema is correct.",
       filters: {
         all: "All",
@@ -362,7 +360,6 @@ export const translations = {
       nextStep: "NEXT",
       createAccountButton: "CREATE ACCOUNT",
       signInButton: "SIGN IN",
-      emailConfigError: "Supabase configuration error. On Vercel ensure you have NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY variables added.",
       errors: {
         invalidCredentials: "Invalid email or password",
         emailNotConfirmed: "Email address not confirmed yet",
@@ -372,6 +369,7 @@ export const translations = {
         passwordTooShort: "Password must be at least 6 characters",
         samePassword: "New password must be different from the previous one",
         emailTaken: "This email address is already registered. Please go to login.",
+        nicknameTaken: "This name is already taken by another registered user.",
       },
       forgotPassword: "Forgot password?",
       forgotPasswordTitle: "RECOVER PASSWORD",

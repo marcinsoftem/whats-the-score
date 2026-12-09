@@ -4,7 +4,7 @@ import AuthGuard from "@/components/auth/AuthGuard";
 import { ChevronLeft, ChevronRight, Globe, Info, LogOut, Smartphone, Pencil } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createClient } from "@/lib/supabase/client";
+import { useSession } from "@/lib/auth/SessionContext";
 import { useLanguage } from "@/lib/i18n/LanguageContext";
 import { useState, useEffect } from "react";
 import { APP_CONFIG } from "@/lib/config";
@@ -20,59 +20,27 @@ export default function SettingsPage() {
 function SettingsContent() {
   const { t } = useLanguage();
   const router = useRouter();
-  const supabase = createClient();
-  const [session, setSession] = useState<any>(null);
+  const { user, signOut } = useSession();
   const [nickname, setNickname] = useState("");
   const [avatarSeed, setAvatarSeed] = useState("");
 
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      if (session?.user) {
-        setNickname(session.user.user_metadata?.nickname || "");
-        
-        const avatarUrl = session.user.user_metadata?.avatar_url || "";
-        if (avatarUrl) {
-          try {
-            const url = new URL(avatarUrl);
-            const seed = url.searchParams.get('seed');
-            if (seed) setAvatarSeed(seed);
-          } catch (e) {
-            setAvatarSeed(session.user.id);
-          }
-        }
-      }
-    });
-
-    async function loadProfile() {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', user.id)
-        .single();
-      
-      if (profile) {
-        setNickname(profile.nickname || "");
-        if (profile.avatar_url) {
-          try {
-            const url = new URL(profile.avatar_url);
-            const seed = url.searchParams.get('seed');
-            if (seed) setAvatarSeed(seed);
-          } catch (e) {
-            setAvatarSeed(user.id);
-          }
-        }
+    if (!user) return;
+    setNickname(user.nickname || "");
+    if (user.avatarUrl) {
+      try {
+        const url = new URL(user.avatarUrl);
+        const seed = url.searchParams.get('seed');
+        if (seed) setAvatarSeed(seed);
+      } catch (e) {
+        setAvatarSeed(user.id);
       }
     }
-    loadProfile();
-  }, [supabase]);
+  }, [user]);
 
   const handleLogout = async () => {
     if (confirm(t.settings.logoutConfirm)) {
-      await supabase.auth.signOut();
+      await signOut();
       router.push('/login');
     }
   };
@@ -93,7 +61,7 @@ function SettingsContent() {
 
       <div className="flex flex-col gap-6">
         {/* Profile Card */}
-        {session && (
+        {user && (
           <section className="flex flex-col gap-4">
             <Link 
               href="/settings/profile" 
@@ -145,7 +113,7 @@ function SettingsContent() {
         </section>
 
         {/* Logout Section */}
-        {session && (
+        {user && (
           <section className="mt-4">
             <button
               onClick={handleLogout}
