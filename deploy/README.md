@@ -79,18 +79,42 @@ Przejście z dotychczasowego wdrożenia z klonu repozytorium (`docker compose up
 skopiuj `.env` do katalogu wdrożenia i usuń z niego `DATABASE_PATH`, jeśli tam jest. Nazwa projektu Compose
 jest stała (`whats-the-score`), więc nowy kontener użyje tego samego wolumenu z danymi.
 
-Kontener słucha tylko na `127.0.0.1:3000`. Przed nim musi stać reverse proxy z TLS, np. **Caddy**
-(`/etc/caddy/Caddyfile`):
+### 3.1. nginx z TLS
 
-```
-whatsthescore.art {
-    reverse_proxy 127.0.0.1:3000
-}
+Kontener słucha tylko na `127.0.0.1:3000`. Przed nim stoi nginx z certyfikatem Let's Encrypt —
+konfiguracja w `deploy/nginx/whats-the-score.conf` (domena `whatsthescore.art`, `www` przekierowane na nią).
+
+Rekordy DNS `A`/`AAAA` dla `whatsthescore.art` i `www.whatsthescore.art` muszą już wskazywać na VPS.
+Na serwerze (Debian/Ubuntu):
+
+```bash
+sudo apt install nginx certbot python3-certbot-nginx
+
+# 1. Certyfikat — przed włączeniem konfiguracji (bez plików certyfikatu `nginx -t` nie przejdzie).
+#    Plugin nginx sam obsłuży weryfikację na porcie 80 i później automatyczne odnawianie (timer certbot).
+sudo certbot certonly --nginx -d whatsthescore.art -d www.whatsthescore.art
+
+# 2. Konfiguracja (z lokalnego repozytorium: scp deploy/nginx/whats-the-score.conf vps:/tmp/)
+sudo cp /tmp/whats-the-score.conf /etc/nginx/sites-available/
+sudo ln -s ../sites-available/whats-the-score.conf /etc/nginx/sites-enabled/
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo nginx -t && sudo systemctl reload nginx
+
+# 3. Sprawdzenie
+curl -I https://whatsthescore.art/api/health
+sudo certbot renew --dry-run
 ```
 
-Caddy sam pobierze certyfikat Let's Encrypt. Proxy musi przekazywać nagłówek `Host`
-(Caddy i typowa konfiguracja nginx z `proxy_set_header Host $host;` to robią) – Next.js
-porównuje go z `Origin` przy server actions.
+Bez rekordu DNS dla `www` usuń z konfiguracji blok `server_name www.whatsthescore.art` (port 443),
+`www.whatsthescore.art` z bloku portu 80 i `-d www.whatsthescore.art` z polecenia certbota.
+
+Dlaczego tak:
+- `proxy_set_header Host $host` — Next.js porównuje `Host` z `Origin` przy server actions; inny `Host` kończy się
+  błędem przy każdym formularzu.
+- `X-Forwarded-For $remote_addr` (nadpisany, nie dopisany) — limit prób logowania liczy po pierwszym adresie
+  z tego nagłówka; dopisywanie pozwoliłoby klientowi podać dowolny adres i obejść limit.
+- `proxy_buffering off` — strumieniowanie stron (Suspense / `loading.tsx`).
+- `/_next/static/` z `immutable` — pliki mają hash w nazwie, nowa wersja ma nowe nazwy.
 
 ## 4. Migracja danych z Supabase (jednorazowo)
 
