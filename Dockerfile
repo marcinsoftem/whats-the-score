@@ -25,12 +25,13 @@ ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     PORT=3000 \
     HOSTNAME=0.0.0.0 \
-    DATABASE_PATH=/data/wts.db
+    WTS_DATA_DIR=/data
 
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
 
+# Baza i kopie w /data — katalog hosta zamontowany przez compose.yaml (WTS_DATA_DIR).
 RUN mkdir -p /data && chown node:node /data
 VOLUME /data
 

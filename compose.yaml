@@ -1,5 +1,5 @@
-# Stała nazwa projektu: wolumen wts-data (whats-the-score_wts-data) jest ten sam niezależnie od katalogu,
-# z którego uruchamiany jest compose (lokalny klon repozytorium albo katalog wdrożenia na serwerze).
+# Uruchomienie What's The Score? na serwerze (deploy.sh kopiuje ten plik do WTS_REMOTE_DIR).
+# Wartości ${…} pochodzą z pliku .env w tym katalogu; ten sam plik trafia do kontenera (env_file).
 name: whats-the-score
 
 services:
@@ -9,13 +9,16 @@ services:
     image: ${WTS_IMAGE:-whats-the-score:latest}
     container_name: whats-the-score
     restart: unless-stopped
-    # Published only on localhost – put a reverse proxy with TLS (Caddy, nginx, Traefik) in front.
-    ports:
-      - "127.0.0.1:3000:3000"
     env_file:
       - .env
+    environment:
+      # WTS_DATA_DIR z .env to katalog na hoście; w kontenerze dane są zawsze w /data (nadpisuje env_file).
+      WTS_DATA_DIR: /data
     volumes:
-      - wts-data:/data
-
-volumes:
-  wts-data:
+      # Baza i kopie zapasowe — katalog na hoście (łatwo skopiować kopie poza serwer). Właściciel: użytkownik
+      # node z obrazu (uid 1000) — ustawia go deploy.sh.
+      - ${WTS_DATA_DIR:-/srv/whats-the-score/data}:/data
+    ports:
+      # Tylko lokalnie — aplikację wystawia reverse proxy z HTTPS (nginx).
+      - "127.0.0.1:3000:3000"
+    stop_grace_period: 20s
