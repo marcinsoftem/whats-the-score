@@ -2,6 +2,7 @@ import "server-only";
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { createBackup, databasePath } from "./backup";
 import { MIGRATIONS } from "./migrations";
 
 type DB = Database.Database;
@@ -21,6 +22,12 @@ export function openDatabase(file: string): DB {
 
 export function migrate(db: DB) {
   const current = db.pragma("user_version", { simple: true }) as number;
+  // Nowa wersja ze zmianą schematu na bazie z danymi — kopia przed migracją (jak w Rozlicz Piasta). Wyjątek
+  // przerywa otwarcie bazy, więc migracja się nie wykona, a /api/health zgłosi błąd.
+  if (current > 0 && current < MIGRATIONS.length) {
+    console.log(`[backup] Oczekujące migracje schematu (${current} → ${MIGRATIONS.length}) — kopia bazy przed migracją`);
+    createBackup("pre-migration", db);
+  }
   for (let v = current; v < MIGRATIONS.length; v++) {
     db.transaction(() => {
       db.exec(MIGRATIONS[v]);
@@ -32,8 +39,7 @@ export function migrate(db: DB) {
 /** Lazily opened singleton connection (survives dev hot reloads). */
 export function getDb(): DB {
   if (!globalForDb.__wtsDb) {
-    const file = process.env.DATABASE_PATH || path.join(process.cwd(), "data", "wts.db");
-    globalForDb.__wtsDb = openDatabase(file);
+    globalForDb.__wtsDb = openDatabase(databasePath());
   }
   return globalForDb.__wtsDb;
 }

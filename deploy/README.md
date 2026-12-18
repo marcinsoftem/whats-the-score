@@ -1,10 +1,10 @@
 # Wdrożenie "What's The Score?" na VPS (Docker + SQLite)
 
 Aplikacja działa jako **jeden kontener** (Next.js w trybie `standalone`). Dane są w pliku SQLite
-w wolumenie `/data`, e-maile (kody potwierdzające rejestrację i reset hasła) wysyła **Resend**.
+w katalogu hosta `WTS_DATA_DIR` (domyślnie `/srv/whats-the-score/data`, w kontenerze `/data`), e-maile (kody potwierdzające rejestrację i reset hasła) wysyła **Resend**.
 
 ```
-Internet ──TLS──▶ reverse proxy (Caddy / nginx) ──▶ 127.0.0.1:3000 ──▶ kontener whats-the-score ──▶ /data/wts.db
+Internet ──TLS──▶ reverse proxy (Caddy / nginx) ──▶ 127.0.0.1:3000 ──▶ kontener whats-the-score ──▶ /srv/whats-the-score/data/wts.db
 ```
 
 ## 1. Resend
@@ -39,7 +39,11 @@ Zmienne:
 |------------------|-------------------------|-------------------------------------------------------------|
 | `RESEND_API_KEY` | –                       | Klucz API Resend (`re_...`)                                 |
 | `EMAIL_FROM`     | `What's The Score? <no-reply@whatsthescore.art>` | Nadawca e-maili                    |
-| `DATABASE_PATH`  | `/data/wts.db` (w obrazie) | Ścieżka do pliku SQLite – w Dockerze nie ustawiaj        |
+| `WTS_DATA_DIR`   | `/srv/whats-the-score/data` | Katalog danych na serwerze (baza i kopie), w kontenerze `/data` |
+| `WTS_BACKUP_ENABLED` | `true`              | Codzienna kopia bazy (rozdz. 5)                             |
+| `WTS_BACKUP_HOUR`    | `3`                 | Godzina codziennej kopii (strefa `WTS_TIMEZONE`)            |
+| `WTS_BACKUP_RETENTION` | `14`              | Ile najnowszych kopii każdego rodzaju zostawić             |
+| `WTS_TIMEZONE`   | `Europe/Warsaw`         | Strefa godziny kopii i znaczników w nazwach plików          |
 | `COOKIE_SECURE`  | `true` w produkcji      | Ustaw `false` tylko do testów po czystym `http://`          |
 | `WTS_IMAGE`      | `whats-the-score:latest` | Uruchamiany obraz – ustawia go `deploy.sh`                 |
 
@@ -62,8 +66,9 @@ Każde wdrożenie:
 ./deploy.sh --help       # pozostałe opcje
 ```
 
-Skrypt buduje obraz `whats-the-score:<wersja>` z bieżącego commita, przesyła go po SSH, robi kopię bazy
-(`/data/wts.db.pre-deploy`), podmienia kontener i czeka na stan *healthy*. Dopiero po udanym wdrożeniu tworzy
+Skrypt buduje obraz `whats-the-score:<wersja>` z bieżącego commita, przesyła go po SSH, przygotowuje katalog
+danych (tworzy go i ustawia właściciela na użytkownika `node` z obrazu), podmienia kontener i czeka na stan
+*healthy*. Dopiero po udanym wdrożeniu tworzy
 tag gita `v<wersja>` i wypycha go do `origin`. Pierwszy tag bierze numer z `package.json`. Wersja jest widoczna
 w aplikacji (Ustawienia → O aplikacji).
 
@@ -75,9 +80,21 @@ Na serwerze zostają 3 ostatnie obrazy — powrót do poprzedniej wersji bez bud
 
 Stan na serwerze: `cd /opt/whats-the-score && sudo docker compose ps` / `sudo docker compose logs -f`.
 
-Przejście z dotychczasowego wdrożenia z klonu repozytorium (`docker compose up -d --build` w `~/whats-the-score`):
-skopiuj `.env` do katalogu wdrożenia i usuń z niego `DATABASE_PATH`, jeśli tam jest. Nazwa projektu Compose
-jest stała (`whats-the-score`), więc nowy kontener użyje tego samego wolumenu z danymi.
+Dane leżą w katalogu na serwerze `WTS_DATA_DIR` (domyślnie `/srv/whats-the-score/data`), montowanym w kontenerze
+jako `/data`:
+
+```
+/srv/whats-the-score/data/
+├── wts.db (+ -wal, -shm)
+└── backups/
+    ├── wts-daily-RRRRMMDD-GGMMSS.db
+    └── wts-pre-migration-RRRRMMDD-GGMMSS.db
+```
+
+Bazę z dawnego wolumenu Dockera `whats-the-score_wts-data` `deploy.sh` przenosi jednorazowo, przy pierwszym
+wdrożeniu tej wersji (gdy katalog danych nie ma jeszcze `wts.db`). Wolumen zostaje — usuń go ręcznie
+(`sudo docker volume rm whats-the-score_wts-data`) po sprawdzeniu działania. Zmienna `DATABASE_PATH` nie jest już
+używana — usuń ją z `.env` na serwerze, jeśli tam jest.
 
 ### 3.1. nginx z TLS
 
@@ -131,18 +148,17 @@ DATABASE_PATH=./data/wts.db \
 npm run import:supabase
 ```
 
-Skrypt odmówi zapisu do bazy, która ma już użytkowników. Następnie wgraj plik do wolumenu na VPS
+Skrypt odmówi zapisu do bazy, która ma już użytkowników. Następnie wgraj plik do katalogu danych na VPS
 (podmiana usuwa też pliki `-wal`/`-shm` pustej bazy i ustawia właściciela na użytkownika `node`):
 
 ```bash
 scp data/wts.db vps:/tmp/import.db
 ssh vps
-cd /opt/whats-the-score && sudo mv /tmp/import.db . && sudo -s
+cd /opt/whats-the-score && sudo -s
 docker compose stop app
-docker compose run --rm --no-deps -u root -v "$PWD/import.db:/import/wts.db" --entrypoint sh app -c \
-  'rm -f /data/wts.db /data/wts.db-wal /data/wts.db-shm && cp /import/wts.db /data/wts.db && chown node:node /data/wts.db'
+D=/srv/whats-the-score/data
+rm -f $D/wts.db $D/wts.db-wal $D/wts.db-shm && mv /tmp/import.db $D/wts.db && chown 1000:1000 $D/wts.db
 docker compose start app
-rm import.db
 ```
 
 Konta bez potwierdzonego e-maila po imporcie dalej wymagają kodu – przy logowaniu można
@@ -150,26 +166,40 @@ poprosić o nowy („Wyślij kod ponownie”).
 
 ## 5. Kopie zapasowe
 
-SQLite w trybie WAL – nie kopiuj samego pliku podczas pracy aplikacji, użyj API backupu:
+Jak w WF i Rozlicz Piasta: aplikacja robi kopie przez `VACUUM INTO` (spójne mimo pracy aplikacji i trybu WAL),
+sprawdza każdą `PRAGMA quick_check` i zapisuje w `WTS_DATA_DIR/backups`:
 
-```bash
-docker compose exec app node -e "require('better-sqlite3')('/data/wts.db').backup('/data/backup.db').then(()=>console.log('ok'))"
-docker compose cp app:/data/backup.db ./backup-$(date +%F).db
+- **codziennie o 3:00** (czas polski) — `wts-daily-*.db`;
+- **przed migracją schematu** — gdy nowa wersja zmienia schemat bazy z danymi, przy pierwszym otwarciu bazy
+  (`wts-pre-migration-*.db`). Nieudana kopia zatrzymuje migrację, a `/api/health` zgłasza błąd, więc
+  `deploy.sh` nie uzna wdrożenia za udane.
+
+Z każdego rodzaju zostaje 14 najnowszych kopii. Ustawienia: `WTS_BACKUP_ENABLED`, `WTS_BACKUP_HOUR`,
+`WTS_BACKUP_RETENTION`, `WTS_TIMEZONE`. W logach (`sudo docker compose logs app | grep backup`):
+`Utworzono kopię bazy …` albo `Codzienna kopia bazy nie powiodła się`.
+
+Kopie są na tym samym dysku co baza — przed utratą serwera chroni dopiero kopiowanie ich gdzie indziej, np.
+`/etc/cron.d/whats-the-score-offsite`:
+
+```
+30 4 * * * root rsync -a /srv/whats-the-score/data/backups/ backup@inny-serwer:whats-the-score-backups/
 ```
 
-Warto wpiąć to w crona (np. codziennie) i trzymać kopie poza serwerem.
+Nie kopiuj działającego `wts.db` — tylko pliki z `backups/`.
 
-## 6. Odtworzenie kopii sprzed wdrożenia
+## 6. Odtworzenie bazy z kopii
 
-`deploy.sh` przed każdą podmianą kontenera zapisuje `/data/wts.db.pre-deploy`. Gdy nowa wersja zmieniła
-schemat bazy i trzeba wrócić do poprzedniej:
+Np. powrót do poprzedniej wersji po migracji schematu (kopia `wts-pre-migration-*`) albo cofnięcie błędu
+w danych (kopia `wts-daily-*`). Bieżąca baza jest odkładana obok, nie usuwana:
 
 ```bash
 cd /opt/whats-the-score && sudo -s
+D=/srv/whats-the-score/data
+ls -1 $D/backups/                                       # wybierz kopię
 docker compose stop app
-docker compose run --rm --no-deps -u root --entrypoint sh app -c \
-  'cd /data && rm -f wts.db-wal wts.db-shm && cp wts.db.pre-deploy wts.db && chown node:node wts.db'
+mkdir $D/before-restore-$(date +%Y%m%d-%H%M%S)
+mv $D/wts.db $D/wts.db-wal $D/wts.db-shm $D/before-restore-*/ 2>/dev/null
+cp $D/backups/wts-pre-migration-RRRRMMDD-GGMMSS.db $D/wts.db && chown 1000:1000 $D/wts.db
+docker compose start app                                # albo lokalnie: ./deploy.sh --image whats-the-score:<poprzednia wersja>
 exit
 ```
-
-Potem lokalnie `./deploy.sh --image whats-the-score:<poprzednia wersja>`.

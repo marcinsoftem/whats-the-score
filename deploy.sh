@@ -25,6 +25,10 @@
 #   WTS_KEEP_IMAGES     ile najnowszych obrazów zostawić na serwerze do powrotu   domyślnie 3
 #   WTS_WAIT_TIMEOUT    ile sekund czekać na stan healthy nowego kontenera        domyślnie 300
 #
+# Dane (baza SQLite i kopie w backups/) są w katalogu WTS_DATA_DIR na serwerze (domyślnie /srv/whats-the-score/data);
+# skrypt tworzy go i ustawia właściciela. Baza z dawnego wolumenu whats-the-score_wts-data jest przenoszona do tego
+# katalogu jednorazowo, przy pierwszym wdrożeniu (wolumen zostaje — usuń go ręcznie po sprawdzeniu).
+#
 # Obraz trafia najpierw do katalogu tymczasowego w katalogu domowym użytkownika SSH (bez sudo). Instalację
 # i podmianę kontenera wykonuje jedna interaktywna sesja SSH — sudo pyta o hasło najwyżej raz.
 set -euo pipefail
@@ -38,6 +42,38 @@ die() { printf '\033[31mBłąd: %s\033[0m\n' "$*" >&2; exit 1; }
 
 # --- Część wykonywana na serwerze -----------------------------------------------------------------
 # Przesyłana jako skrypt (declare -f) i uruchamiana przez bash na serwerze, z uprawnieniami WTS_REMOTE_SUDO.
+# Katalog danych z hosta (WTS_DATA_DIR w .env, jak ${WTS_DATA_DIR:-/srv/whats-the-score/data} w compose.yaml): tworzy
+# go, przenosi do niego bazę z dawnego wolumenu whats-the-score_wts-data (raz, gdy katalog nie ma jeszcze bazy)
+# i ustawia właściciela na użytkownika aplikacji z obrazu (kontener nie działa jako root, więc sam by tego nie zrobił).
+prepare_data_dir() {
+    local dir=$1 image=$2 data volume uid gid
+    data=$(sed -n 's/^WTS_DATA_DIR=//p' "$dir/.env" | tail -n 1)
+    data=${data%\"}
+    data=${data#\"}
+    data=${data:-/srv/whats-the-score/data}
+    [[ $data == /* ]] || data="$dir/${data#./}"
+    data=${data%/}
+    mkdir -p "$data"
+
+    if [[ ! -f $data/wts.db ]] \
+        && volume=$(docker volume inspect -f '{{.Mountpoint}}' whats-the-score_wts-data 2>/dev/null) \
+        && [[ -f $volume/wts.db ]]; then
+        log "Przenoszę bazę z wolumenu whats-the-score_wts-data do $data (jednorazowo; wolumen zostaje)"
+        # Zatrzymany kontener = spójne pliki bazy (bez zapisów w trakcie kopiowania, -wal/-shm razem z bazą).
+        if docker inspect whats-the-score >/dev/null 2>&1; then
+            docker stop whats-the-score >/dev/null
+        fi
+        cp -a "$volume/." "$data/"
+        echo "Skopiowano: $(ls -A "$data" | tr '\n' ' ')"
+        echo "Po sprawdzeniu działania usuń wolumen: sudo docker volume rm whats-the-score_wts-data"
+    fi
+
+    uid=$(docker run --rm --entrypoint id "$image" -u)
+    gid=$(docker run --rm --entrypoint id "$image" -g)
+    chown -R "$uid:$gid" "$data"
+    echo "Dane: $data (właściciel $uid:$gid)"
+}
+
 # Argumenty: katalog tymczasowy, katalog wdrożenia, obraz, liczba obrazów do zachowania, limit czekania (s).
 remote_deploy() {
     local stage=$1 dir=$2 image=$3 keep=$4 wait_timeout=$5
@@ -62,19 +98,6 @@ uzupełnij wartości (deploy/README.md, rozdz. 2), potem lokalnie: ./deploy.sh -
     local previous
     previous=$(sed -n 's/^WTS_IMAGE=//p' .env | tail -n 1)
 
-    # Kopia bazy przed podmianą: nowa wersja może przy starcie wykonać migrację schematu (PRAGMA user_version),
-    # po której poprzednia wersja nie zadziała. API backupu SQLite — spójne mimo trybu WAL i działającej aplikacji.
-    if [[ -n $(docker compose ps --status running -q app 2>/dev/null) ]]; then
-        log "Kopia bazy przed wdrożeniem (\$DATABASE_PATH.pre-deploy w wolumenie)"
-        # shellcheck disable=SC2016 # process.env rozwija node w kontenerze
-        docker compose exec -T app node -e '
-            const p = process.env.DATABASE_PATH;
-            require("better-sqlite3")(p).backup(p + ".pre-deploy")
-                .then(() => console.log("Zapisano " + p + ".pre-deploy"))
-                .catch((e) => { console.error(e); process.exit(1); });' \
-            || die "nie udało się wykonać kopii bazy — wdrożenie przerwane, działa dotychczasowa wersja"
-    fi
-
     log "Ustawiam WTS_IMAGE=$image (poprzednio: ${previous:-brak})"
     if grep -q '^WTS_IMAGE=' .env; then
         # sed -i zachowuje właściciela i uprawnienia (600) pliku z sekretami.
@@ -83,7 +106,10 @@ uzupełnij wartości (deploy/README.md, rozdz. 2), potem lokalnie: ./deploy.sh -
         printf '\nWTS_IMAGE=%s\n' "$image" >>.env
     fi
 
-    # Krótka przerwa: stary kontener się zatrzymuje, nowy startuje (jedna instancja SQLite).
+    prepare_data_dir "$dir" "$image"
+
+    # Krótka przerwa: stary kontener się zatrzymuje, nowy startuje (jedna instancja SQLite). Jeśli nowa wersja
+    # zmienia schemat, aplikacja przed migracją zapisuje kopię backups/wts-pre-migration-*.db.
     log "Podmieniam kontener (czekam na stan healthy, maks. ${wait_timeout} s)"
     if ! docker compose up -d --no-build --wait --wait-timeout "$wait_timeout"; then
         printf '\n\033[31mNowa wersja nie osiągnęła stanu healthy. Ostatnie logi:\033[0m\n' >&2
@@ -91,7 +117,7 @@ uzupełnij wartości (deploy/README.md, rozdz. 2), potem lokalnie: ./deploy.sh -
         if [[ -n $previous && $previous != "$image" ]]; then
             printf '\nPowrót do poprzedniej wersji (lokalnie): ./deploy.sh --image %s\n' "$previous" >&2
             printf 'Jeśli nowa wersja wykonała już migrację schematu, poprzednia nie wystartuje — trzeba też\n' >&2
-            printf 'odtworzyć kopię wts.db.pre-deploy z wolumenu (deploy/README.md, rozdz. 6).\n' >&2
+            printf 'odtworzyć kopię backups/wts-pre-migration-*.db (deploy/README.md, rozdz. 6).\n' >&2
         fi
         exit 1
     fi
@@ -304,7 +330,7 @@ remote "cat > $stage_q/compose.yaml" <compose.yaml
 remote "cat > $stage_q/.env.example" <deploy/.env.example
 {
     echo 'set -euo pipefail'
-    declare -f log die remote_deploy
+    declare -f log die prepare_data_dir remote_deploy
     printf 'remote_deploy %q %q %q %q %q\n' "$stage" "$REMOTE_DIR" "$image" "$KEEP_IMAGES" "$WAIT_TIMEOUT"
 } | remote "cat > $stage_q/remote-deploy.sh"
 
