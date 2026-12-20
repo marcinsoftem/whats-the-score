@@ -39,10 +39,6 @@ export default function Navbar() {
       e.preventDefault()
       return
     }
-    if (pendingPath && pendingPath !== path) {
-      e.preventDefault()
-      return
-    }
     setPendingPath(path)
   }
 

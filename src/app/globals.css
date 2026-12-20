@@ -81,8 +81,15 @@ h1, h2, h3, h4, h5, h6 {
   text-decoration: none;
 }
 
-.nav-item:hover, .nav-item.active {
+.nav-item.active {
   color: var(--primary);
+}
+
+/* Only apply hover on devices with a real pointer – on touch screens :hover "sticks" to the last tapped item */
+@media (hover: hover) {
+  .nav-item:hover {
+    color: var(--primary);
+  }
 }
 
 @keyframes loading-bar {
