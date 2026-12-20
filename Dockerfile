@@ -34,6 +34,9 @@ COPY --from=build --chown=node:node /app/public ./public
 COPY --from=build --chown=node:node /app/scripts/reset-data.mts ./scripts/
 COPY --from=build --chown=node:node /app/src/lib/config.ts ./src/lib/
 COPY --from=build --chown=node:node /app/src/lib/db/backup.ts /app/src/lib/db/migrations.ts /app/src/lib/db/seed.ts ./src/lib/db/
+# bcryptjs jest wkompilowany w bundle serwera, więc standalone nie ma go w node_modules — skrypt potrzebuje pakietu
+# (bez zależności). better-sqlite3 jest w standalone (moduł natywny, zewnętrzny dla bundla).
+COPY --from=deps --chown=node:node /app/node_modules/bcryptjs ./node_modules/bcryptjs
 
 # Baza i kopie w /data — katalog hosta zamontowany przez compose.yaml (WTS_DATA_DIR).
 RUN mkdir -p /data && chown node:node /data
