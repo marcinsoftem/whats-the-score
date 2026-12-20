@@ -5,7 +5,7 @@
  *   DATABASE_PATH=./data/wts.db \
  *   npm run import:supabase
  *
- * - Keeps all ids (UUIDs), so links and APP_CONFIG.author.profileId stay valid.
+ * - Keeps all ids (UUIDs), so links stay valid.
  * - Copies bcrypt password hashes from auth.users: users keep their current passwords.
  * - Refuses to write into a database that already contains users.
  *

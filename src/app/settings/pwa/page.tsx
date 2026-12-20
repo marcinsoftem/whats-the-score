@@ -32,10 +32,7 @@ function PwaSettingsContent() {
       </header>
 
       <div className="flex flex-col gap-6">
-        <div className="card p-6 bg-primary/5 border-primary/10 flex flex-col gap-5">
-          <p className="text-sm text-muted/80 leading-relaxed font-medium">
-            {t.settings.pwaDesc}
-          </p>
+        <div className="card p-6 bg-primary/5 border-primary/10">
           <PwaInstallationSteps />
         </div>
       </div>

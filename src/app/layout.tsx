@@ -29,6 +29,7 @@ import { LanguageProvider } from "@/lib/i18n/LanguageContext";
 import { PwaPrompt } from "@/components/ui/PwaPrompt";
 import { SessionProvider } from "@/lib/auth/SessionContext";
 import { getSessionUser } from "@/lib/auth/session";
+import { PWA_EARLY_SCRIPT } from "@/lib/pwa/early-script";
 
 export default async function RootLayout({
   children,
@@ -39,6 +40,10 @@ export default async function RootLayout({
 
   return (
     <html lang="pl">
+      <head>
+        {/* Przechwytuje beforeinstallprompt/appinstalled przed załadowaniem Reacta (src/lib/pwa/early-script.ts). */}
+        <script dangerouslySetInnerHTML={{ __html: PWA_EARLY_SCRIPT }} />
+      </head>
       <body className="antialiased min-h-screen pb-20">
         <SessionProvider initialUser={user}>
         <LanguageProvider>

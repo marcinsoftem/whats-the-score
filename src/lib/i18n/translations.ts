@@ -165,22 +165,31 @@ export const translations = {
       logout: "Wyloguj się",
       logoutConfirm: "Czy na pewno chcesz się wylogować?",
       installPwa: "Zainstaluj aplikację",
-      pwaIos: "Dotknij 'Udostępnij' i 'Do ekranu początkowego'",
-      pwaAndroid: "Dotknij 'Menu' (trzy kropki) i 'Zainstaluj aplikację'",
+      pwa: {
+        standalone: "Korzystasz z zainstalowanej aplikacji.",
+        installed: "Aplikacja jest zainstalowana na tym urządzeniu. Otwórz ją z ekranu głównego lub listy aplikacji.",
+        installButton: "ZAINSTALUJ",
+        more: "Więcej (•••) obok paska adresu",
+        share: "Udostępnij",
+        shareToolbar: "Udostępnij (na dolnym pasku)",
+        shareAddressBar: "Udostępnij (w pasku adresu)",
+        addToHome: "Do ekranu początkowego (przewiń w dół)",
+        confirmWebApp: "Dodaj (zostaw włączone „Otwórz jako aplikację”)",
+        confirm: "Dodaj",
+        openInSafari: "Nie widzisz tej opcji? Otwórz stronę w Safari.",
+        androidMenu: "Menu (⋮)",
+        androidInstall: "Zainstaluj aplikację lub Dodaj do ekranu głównego",
+        universalIntro: "Otwórz tę stronę na urządzeniu, na którym chcesz zainstalować aplikację:",
+        desktop: "Komputer",
+        desktopChromium: "Chrome, Edge: ikona instalacji w pasku adresu",
+        desktopSafari: "Safari na Macu: Plik → Dodaj do Docka",
+      },
       pwaDesc: "Korzystaj z What's The Score? jak z natywnej aplikacji. Szybszy dostęp, brak pasków przeglądarki i lepsze doświadczenie.",
       profile: "Twój profil",
       saveProfile: "ZAPISZ PROFIL",
       profileSaved: "Profil zaktualizowany!",
-      releaseNotes: "Noty wydania",
       author: "Autor",
-      contact: "Kontakt",
-      releases: {
-        r100: {
-          version: "1.0.0",
-          date: "26.03.2026",
-          note: "Premiera aplikacji: dodawanie wyników, tryb turniejowy, statystyki."
-        }
-      }
+      contact: "Kontakt"
     },
     stats: {
       title: "Statystyki",
@@ -416,22 +425,31 @@ export const translations = {
       logout: "Log out",
       logoutConfirm: "Are you sure you want to log out?",
       installPwa: "Install app",
-      pwaIos: "Tap 'Share' and 'Add to Home Screen'",
-      pwaAndroid: "Tap 'Menu' (three dots) and 'Install app'",
+      pwa: {
+        standalone: "You are using the installed app.",
+        installed: "The app is installed on this device. Open it from your home screen or app list.",
+        installButton: "INSTALL",
+        more: "More (•••) next to the address bar",
+        share: "Share",
+        shareToolbar: "Share (bottom toolbar)",
+        shareAddressBar: "Share (in the address bar)",
+        addToHome: "Add to Home Screen (scroll down)",
+        confirmWebApp: "Add (keep “Open as Web App” on)",
+        confirm: "Add",
+        openInSafari: "Don't see this option? Open the page in Safari.",
+        androidMenu: "Menu (⋮)",
+        androidInstall: "Install app or Add to Home screen",
+        universalIntro: "Open this page on the device where you want to install the app:",
+        desktop: "Computer",
+        desktopChromium: "Chrome, Edge: install icon in the address bar",
+        desktopSafari: "Safari on Mac: File → Add to Dock",
+      },
       pwaDesc: "Use What's The Score? like a native app. Faster access, no browser bars, and better experience.",
       profile: "Your profile",
       saveProfile: "SAVE PROFILE",
       profileSaved: "Profile updated!",
-      releaseNotes: "Release notes",
       author: "Author",
-      contact: "Contact",
-      releases: {
-        r100: {
-          version: "1.0.0",
-          date: "March 26, 2026",
-          note: "App launch: add results, tournament mode, statistics."
-        }
-      }
+      contact: "Contact"
     },
     stats: {
       title: "Statistics",

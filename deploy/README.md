@@ -44,6 +44,7 @@ Zmienne:
 | `WTS_BACKUP_HOUR`    | `3`                 | Godzina codziennej kopii (strefa `WTS_TIMEZONE`)            |
 | `WTS_BACKUP_RETENTION` | `14`              | Ile najnowszych kopii każdego rodzaju zostawić             |
 | `WTS_TIMEZONE`   | `Europe/Warsaw`         | Strefa godziny kopii i znaczników w nazwach plików          |
+| `WTS_AUTHOR_PASSWORD` | –                  | Hasło domyślnego użytkownika `marcin@softem.pl` w nowej bazie i po resecie (rozdz. 7) |
 | `COOKIE_SECURE`  | `true` w produkcji      | Ustaw `false` tylko do testów po czystym `http://`          |
 | `WTS_IMAGE`      | `whats-the-score:latest` | Uruchamiany obraz – ustawia go `deploy.sh`                 |
 
@@ -203,3 +204,20 @@ cp $D/backups/wts-pre-migration-RRRRMMDD-GGMMSS.db $D/wts.db && chown 1000:1000 
 docker compose start app                                # albo lokalnie: ./deploy.sh --image whats-the-score:<poprzednia wersja>
 exit
 ```
+
+## 7. Reset danych
+
+Usuwa wszystkie konta, graczy, mecze i turnieje i zostawia tylko domyślnego użytkownika **Marcin**
+(`marcin@softem.pl`, autor w Ustawienia → O aplikacji) z hasłem z `WTS_AUTHOR_PASSWORD`. Bez tej zmiennej konto
+nie ma hasła; ustawiasz je przez „Nie pamiętam hasła”. Tego samego użytkownika aplikacja tworzy sama w nowej,
+pustej bazie.
+
+Przed resetem skrypt robi kopię `backups/wts-pre-reset-*.db`, z której można wrócić (rozdz. 6). Kontenera nie
+trzeba zatrzymywać, ale wszyscy zostają wylogowani. Skrypt pyta o potwierdzenie (wpisz `RESET`):
+
+```bash
+ssh vps
+sudo docker exec -it whats-the-score node scripts/reset-data.mts
+```
+
+Lokalnie: `npm run db:reset` (baza z `WTS_DATA_DIR`, domyślnie `./data`).

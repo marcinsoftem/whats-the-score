@@ -4,7 +4,7 @@
  * - `VACUUM INTO` — kopia spójna mimo pracy aplikacji (WAL), sprawdzana `PRAGMA quick_check`;
  * - pliki `<WTS_DATA_DIR>/backups/wts-<rodzaj>-RRRRMMDD-GGMMSS.db` (czas `WTS_TIMEZONE`);
  * - codzienna kopia o `WTS_BACKUP_HOUR` (domyślnie 3:00) oraz kopia przed migracją schematu przy starcie nowej
- *   wersji (nieudana kopia zatrzymuje migrację);
+ *   wersji (nieudana kopia zatrzymuje migrację) i przed resetem danych (scripts/reset-data.mts);
  * - osobna rotacja dla każdego rodzaju — zostaje `WTS_BACKUP_RETENTION` (domyślnie 14) najnowszych.
  *
  * Kopie leżą na tym samym dysku co baza — chronią przed błędem w danych, nie przed utratą serwera.
@@ -15,7 +15,7 @@ import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 
-export type BackupKind = "daily" | "pre-migration";
+export type BackupKind = "daily" | "pre-migration" | "pre-reset";
 
 const DB_FILE = "wts.db";
 const env = (name: string) => process.env[name]?.trim() || undefined;

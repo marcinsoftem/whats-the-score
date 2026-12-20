@@ -14,8 +14,9 @@ export const APP_CONFIG = {
     }
   },
   author: {
-    // Unique identifier for the author's profile in the database
-    profileId: "a4958742-3316-406a-870c-9ff53cb3bfb1",
-    email: "marcin@softem.pl"
+    // Domyślny użytkownik aplikacji (src/lib/db/seed.ts) — tworzony w pustej bazie i po resecie danych
+    // (npm run db:reset); jego profil jest pokazywany jako autor w Ustawienia → O aplikacji.
+    email: "marcin@softem.pl",
+    nickname: "Marcin"
   }
 };

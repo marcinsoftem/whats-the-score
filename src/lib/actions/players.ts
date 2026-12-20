@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { getDb, nowIso } from "@/lib/db";
 import { requireUser } from "@/lib/auth/session";
 import type { ProfileRow } from "./common";
+import { APP_CONFIG } from "@/lib/config";
 
 export type PlayerResult = { ok: true; id: string } | { ok: false; error: "exists" | "invalid" | "notFound" };
 
@@ -28,6 +29,17 @@ export async function getPlayersData(): Promise<{ profiles: ProfileRow[]; favori
 export async function getProfile(id: string): Promise<ProfileRow | null> {
   await requireUser();
   return (getDb().prepare("SELECT * FROM profiles WHERE id = ?").get(id) as ProfileRow | undefined) ?? null;
+}
+
+/** Profil autora — domyślnego użytkownika APP_CONFIG.author (Ustawienia → O aplikacji). */
+export async function getAuthorProfile(): Promise<{ nickname: string; avatarUrl: string | null } | null> {
+  await requireUser();
+  const row = getDb()
+    .prepare(
+      `SELECT p.nickname, p.avatar_url FROM users u JOIN profiles p ON p.id = u.id WHERE u.email = ?`
+    )
+    .get(APP_CONFIG.author.email) as { nickname: string; avatar_url: string | null } | undefined;
+  return row ? { nickname: row.nickname, avatarUrl: row.avatar_url } : null;
 }
 
 export async function setFavorite(profileId: string, favorite: boolean): Promise<void> {

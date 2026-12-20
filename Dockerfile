@@ -30,6 +30,10 @@ ENV NODE_ENV=production \
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
+# Reset danych (docker exec -it whats-the-score node scripts/reset-data.mts) — skrypt i moduły bazy, które importuje.
+COPY --from=build --chown=node:node /app/scripts/reset-data.mts ./scripts/
+COPY --from=build --chown=node:node /app/src/lib/config.ts ./src/lib/
+COPY --from=build --chown=node:node /app/src/lib/db/backup.ts /app/src/lib/db/migrations.ts /app/src/lib/db/seed.ts ./src/lib/db/
 
 # Baza i kopie w /data — katalog hosta zamontowany przez compose.yaml (WTS_DATA_DIR).
 RUN mkdir -p /data && chown node:node /data

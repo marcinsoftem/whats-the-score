@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createBackup, databasePath } from "./backup";
 import { MIGRATIONS } from "./migrations";
+import { ensureDefaultUser } from "./seed";
 
 type DB = Database.Database;
 
@@ -17,6 +18,7 @@ export function openDatabase(file: string): DB {
   db.pragma("foreign_keys = ON");
   db.pragma("busy_timeout = 5000");
   migrate(db);
+  ensureDefaultUser(db);
   return db;
 }
 
