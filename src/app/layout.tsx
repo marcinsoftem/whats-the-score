@@ -17,6 +17,12 @@ export const metadata: Metadata = {
     title: "WTS",
   },
   icons: {
+    // Ikona karty przeglądarki: src/app/favicon.ico (16–256 px, link dodaje Next.js) i PNG dla ekranów o wysokiej
+    // rozdzielczości.
+    icon: [
+      { url: "/icons/squash-ball-96x96.png", sizes: "96x96", type: "image/png" },
+      { url: "/icons/squash-ball-192x192.png", sizes: "192x192", type: "image/png" },
+    ],
     apple: [
       { url: "/icons/squash-ball-152x152.png", sizes: "152x152", type: "image/png" },
       { url: "/icons/squash-ball-192x192.png", sizes: "192x192", type: "image/png" },
