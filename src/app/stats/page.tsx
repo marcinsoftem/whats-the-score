@@ -19,7 +19,7 @@ export default function StatsPage() {
 }
 
 function StatsContent() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [allMatches, setAllMatches] = useState<any[]>([]);
   const [stats, setStats] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -38,7 +38,11 @@ function StatsContent() {
         if (!user) return;
         setCurrentUser(user);
 
-        const matches = (await listMyMatches()).sort((a, b) =>
+        // Mecze turniejowe przed rozegraniem (i po usunięciu wyniku) mają 0:0 i brak setów — nie są wynikiem,
+        // więc nie liczą się ani jako remis, ani do skuteczności.
+        const matches = (await listMyMatches())
+          .filter((m) => (m.match_games?.length ?? 0) > 0 || Number(m.score1) + Number(m.score2) > 0)
+          .sort((a, b) =>
           b.timestamp.localeCompare(a.timestamp) || b.created_at.localeCompare(a.created_at)
         );
 
@@ -96,11 +100,13 @@ function StatsContent() {
       let totalGamesWon = 0;
       let totalGamesPlayed = 0;
       let totalPointsScored = 0;
-      let totalPointsLost = 0;
       let totalPointsPlayed = 0;
 
-      const scoreDistribution: Record<string, number> = {
-        '<-10': 0, '-10/-6': 0, '-5/-1': 0, '0': 0, '1/5': 0, '6/10': 0, '>10': 0
+      // Sety według przewagi. Squash: gra do 11 z przewagą 2 pkt, więc różnica w secie to 2–11.
+      const setMargins = {
+        close: { won: 0, lost: 0 }, // 2 pkt — końcówka na przewagi (11:9, 12:10…)
+        mid: { won: 0, lost: 0 },   // 3–5 pkt
+        clear: { won: 0, lost: 0 }, // 6+ pkt
       };
 
       filtered.forEach((m: any) => {
@@ -119,17 +125,15 @@ function StatsContent() {
           const userPoints = isP1 ? Number(g.p1_score) : Number(g.p2_score);
           const oppPoints = isP1 ? Number(g.p2_score) : Number(g.p1_score);
           totalPointsScored += userPoints;
-          totalPointsLost += oppPoints;
           totalPointsPlayed += (userPoints + oppPoints);
           
           const diff = userPoints - oppPoints;
-          if (diff <= -11) scoreDistribution['<-10']++;
-          else if (diff <= -6) scoreDistribution['-10/-6']++;
-          else if (diff <= -1) scoreDistribution['-5/-1']++;
-          else if (diff === 0) scoreDistribution['0']++;
-          else if (diff >= 1 && diff <= 5) scoreDistribution['1/5']++;
-          else if (diff >= 6 && diff <= 10) scoreDistribution['6/10']++;
-          else if (diff >= 11) scoreDistribution['>10']++;
+          if (diff !== 0) {
+            const margin = Math.abs(diff);
+            const bucket = margin <= 2 ? setMargins.close : margin <= 5 ? setMargins.mid : setMargins.clear;
+            if (diff > 0) bucket.won++;
+            else bucket.lost++;
+          }
         });
       });
 
@@ -152,8 +156,9 @@ function StatsContent() {
         return {
           userScore,
           oppScore,
-          matchPointWinRate: isNaN(matchPointWinRate) ? 0 : matchPointWinRate,
-          win: userScore > oppScore
+          // null — mecz bez zapisanych punktów w setach
+          pointRate: matchPointsTotal > 0 ? Math.round(matchPointWinRate) : null,
+          result: userScore > oppScore ? 'win' : userScore < oppScore ? 'loss' : 'draw',
         };
       }).reverse();
 
@@ -170,9 +175,21 @@ function StatsContent() {
             avatar: opponent.avatar_url,
             won: 0, 
             total: 0, 
+            matches: 0,
+            wins: 0,
+            draws: 0,
+            losses: 0,
             lastPlayed: m.timestamp 
           };
         }
+
+        const opp = oppStatsObj[opponent.id];
+        const userSets = Number(isP1 ? m.score1 : m.score2) || 0;
+        const oppSets = Number(isP1 ? m.score2 : m.score1) || 0;
+        opp.matches++;
+        if (userSets > oppSets) opp.wins++;
+        else if (userSets < oppSets) opp.losses++;
+        else opp.draws++;
 
         if (new Date(m.timestamp) > new Date(oppStatsObj[opponent.id].lastPlayed)) {
           oppStatsObj[opponent.id].lastPlayed = m.timestamp;
@@ -186,24 +203,25 @@ function StatsContent() {
         });
       });
 
-      let sortedOpps = Object.values(oppStatsObj)
-        .sort((a: any, b: any) => new Date(b.lastPlayed).getTime() - new Date(a.lastPlayed).getTime());
-      
-      let finalDisplaySet = [];
-
-      if (selectedOpponentId === 'all') {
-        finalDisplaySet = sortedOpps.slice(0, 4);
-      } else {
-        const selectedOpp = sortedOpps.find((o: any) => o.id === selectedOpponentId);
-        const others = sortedOpps.filter((o: any) => o.id !== selectedOpponentId);
-        if (selectedOpp) finalDisplaySet.push(selectedOpp);
-        finalDisplaySet.push(...others.slice(0, 3));
-      }
+      // Najczęstsi rywale (przy równej liczbie meczów — ostatnio grani); wybrany w filtrze zawsze na górze.
+      const sortedOpps = Object.values(oppStatsObj).sort((a: any, b: any) =>
+        b.matches - a.matches || new Date(b.lastPlayed).getTime() - new Date(a.lastPlayed).getTime()
+      );
+      const selectedOpp = sortedOpps.find((o: any) => o.id === selectedOpponentId);
+      const finalDisplaySet = selectedOpp
+        ? [selectedOpp, ...sortedOpps.filter((o: any) => o !== selectedOpp).slice(0, 4)]
+        : sortedOpps.slice(0, 5);
 
       const vsOpponents = finalDisplaySet.map((o: any) => ({
+          id: o.id,
           name: o.name,
           avatar: o.avatar,
-          rate: o.total > 0 ? Math.round((o.won / o.total) * 100) : 0
+          matches: o.matches,
+          wins: o.wins,
+          draws: o.draws,
+          losses: o.losses,
+          // null — brak zapisanych punktów w setach
+          rate: o.total > 0 ? Math.round((o.won / o.total) * 100) : null
       }));
 
       setStats({
@@ -214,20 +232,12 @@ function StatsContent() {
         winRate: Math.round((wins / filtered.length) * 100),
         gameWinRate: totalGamesPlayed > 0 ? Math.round((totalGamesWon / totalGamesPlayed) * 100) : 0,
         pointsWinRate: totalPointsPlayed > 0 ? Math.round((totalPointsScored / totalPointsPlayed) * 100) : 0,
-        pointsWon: totalPointsScored,
-        pointsLost: totalPointsLost,
-        pointsBalance: totalPointsScored - totalPointsLost,
+        setsWon: totalGamesWon,
+        setsLost: totalGamesPlayed - totalGamesWon,
+        setsBalance: totalGamesWon - (totalGamesPlayed - totalGamesWon),
         vsOpponents,
         recentPerformance,
-        scoreDistribution: [
-          { label: '<-10', count: scoreDistribution['<-10'], color: 'var(--secondary)' },
-          { label: '-10/-6', count: scoreDistribution['-10/-6'], color: 'var(--secondary)' },
-          { label: '-5/-1', count: scoreDistribution['-5/-1'], color: 'var(--secondary)' },
-          { label: '0', count: scoreDistribution['0'], color: 'var(--muted)' },
-          { label: '1/5', count: scoreDistribution['1/5'], color: 'var(--primary)' },
-          { label: '6/10', count: scoreDistribution['6/10'], color: 'var(--primary)' },
-          { label: '>10', count: scoreDistribution['>10'], color: 'var(--primary)' }
-        ]
+        setMargins,
       });
     } else {
       setStats(null);
@@ -364,51 +374,51 @@ function StatsContent() {
             <span className="text-[9px] font-black uppercase tracking-widest text-green-500/60 leading-tight">{t.stats.wins}</span>
             <span className="text-lg font-bold text-green-500 font-barlow-condensed leading-none">{stats.wins}</span>
           </button>
-          <button 
-            onClick={() => setActiveHelp({ title: t.stats.losses, desc: t.stats.help.losses })}
-            className="flex-1 card py-2.5 bg-red-500/5 border-red-500/10 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-transform"
-          >
-            <span className="text-[9px] font-black uppercase tracking-widest text-red-500/60 leading-tight">{t.stats.losses}</span>
-            <span className="text-lg font-bold text-red-500 font-barlow-condensed leading-none">{stats.losses}</span>
-          </button>
-          <button 
+          <button
             onClick={() => setActiveHelp({ title: t.stats.draws, desc: t.stats.help.draws })}
             className="flex-1 card py-2.5 bg-white/5 border-white/5 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-transform"
           >
             <span className="text-[9px] font-black uppercase tracking-widest text-muted leading-tight">{t.stats.draws}</span>
             <span className="text-lg font-bold text-foreground font-barlow-condensed leading-none">{stats.draws}</span>
           </button>
+          <button
+            onClick={() => setActiveHelp({ title: t.stats.losses, desc: t.stats.help.losses })}
+            className="flex-1 card py-2.5 bg-red-500/5 border-red-500/10 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-transform"
+          >
+            <span className="text-[9px] font-black uppercase tracking-widest text-red-500/60 leading-tight">{t.stats.losses}</span>
+            <span className="text-lg font-bold text-red-500 font-barlow-condensed leading-none">{stats.losses}</span>
+          </button>
         </div>
       </div>
 
-      {/* Points Summary */}
+      {/* Sets Summary */}
       <div className="flex flex-col gap-2">
         <div className="flex items-center px-2">
           <h2 className="text-sm font-black uppercase tracking-widest text-muted uppercase">
-            {t.stats.points}
+            {t.stats.sets}
           </h2>
         </div>
         <div className="flex gap-3">
           <button 
-            onClick={() => setActiveHelp({ title: t.stats.pointsWon, desc: t.stats.help.pointsWon })}
+            onClick={() => setActiveHelp({ title: t.stats.setsWon, desc: t.stats.help.setsWon })}
             className="flex-1 card py-2.5 bg-white/5 border-white/5 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-transform"
           >
-            <span className="text-[9px] font-black uppercase tracking-widest text-muted leading-tight">{t.stats.pointsWon}</span>
-            <span className="text-lg font-bold text-foreground font-barlow-condensed leading-none">{stats.pointsWon}</span>
+            <span className="text-[9px] font-black uppercase tracking-widest text-muted leading-tight">{t.stats.setsWon}</span>
+            <span className="text-lg font-bold text-foreground font-barlow-condensed leading-none">{stats.setsWon}</span>
           </button>
           <button 
-            onClick={() => setActiveHelp({ title: t.stats.pointsLost, desc: t.stats.help.pointsLost })}
+            onClick={() => setActiveHelp({ title: t.stats.setsLost, desc: t.stats.help.setsLost })}
             className="flex-1 card py-2.5 bg-white/5 border-white/5 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-transform"
           >
-            <span className="text-[9px] font-black uppercase tracking-widest text-muted leading-tight">{t.stats.pointsLost}</span>
-            <span className="text-lg font-bold text-foreground font-barlow-condensed leading-none">{stats.pointsLost}</span>
+            <span className="text-[9px] font-black uppercase tracking-widest text-muted leading-tight">{t.stats.setsLost}</span>
+            <span className="text-lg font-bold text-foreground font-barlow-condensed leading-none">{stats.setsLost}</span>
           </button>
           <button 
-            onClick={() => setActiveHelp({ title: t.stats.pointsBalance, desc: t.stats.help.pointsBalance })}
+            onClick={() => setActiveHelp({ title: t.stats.setsBalance, desc: t.stats.help.setsBalance })}
             className="flex-1 card py-2.5 bg-secondary/5 border-secondary/10 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-transform"
           >
-            <span className="text-[9px] font-black uppercase tracking-widest text-secondary/60 leading-tight">{t.stats.pointsBalance}</span>
-            <span className="text-lg font-bold text-secondary font-barlow-condensed leading-none">{stats.pointsBalance > 0 ? `+${stats.pointsBalance}` : stats.pointsBalance}</span>
+            <span className="text-[9px] font-black uppercase tracking-widest text-secondary/60 leading-tight">{t.stats.setsBalance}</span>
+            <span className="text-lg font-bold text-secondary font-barlow-condensed leading-none">{stats.setsBalance > 0 ? `+${stats.setsBalance}` : stats.setsBalance}</span>
           </button>
         </div>
       </div>
@@ -445,7 +455,7 @@ function StatsContent() {
         </div>
       </section>
 
-      {/* Recent Trend Chart */}
+      {/* Recent Form Strip */}
       <section className="flex flex-col gap-4">
         <div className="flex items-center px-2">
           <h2 className="text-sm font-black uppercase tracking-widest text-muted uppercase">
@@ -454,80 +464,33 @@ function StatsContent() {
         </div>
         <button 
           onClick={() => setActiveHelp({ title: t.stats.performance, desc: t.stats.help.recentTrend })}
-          className="card p-6 bg-accent/10 border-white/5 relative overflow-hidden group text-left active:scale-[0.98] transition-transform"
+          className="card p-4 bg-accent/10 border-white/5 text-left active:scale-[0.98] transition-transform"
         >
-          <div className="h-40 w-full relative pt-4 ml-2">
-            <svg viewBox="-12 0 112 40" className="w-full h-full overflow-visible" preserveAspectRatio="none">
-              <defs>
-                <linearGradient id="lineGradient" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.3" />
-                  <stop offset="100%" stopColor="var(--primary)" stopOpacity="0" />
-                </linearGradient>
-              </defs>
-              
-              {(() => {
-                const data = stats.recentPerformance;
-                if (data.length === 0) return null;
-                
-                const rates = data.map((d: any) => Number(d.matchPointWinRate) || 0);
-                const rawMin = Math.min(...rates);
-                const rawMax = Math.max(...rates);
-                const minY = Math.max(0, Math.floor(rawMin / 5) * 5 - 5);
-                const maxY = Math.min(100, Math.ceil(rawMax / 5) * 5 + 5);
-                const rangeY = maxY - minY || 1;
-                const gridSteps = [minY, minY + (rangeY * 0.33), minY + (rangeY * 0.66), maxY];
-
-                const points = data.map((d: any, i: number) => {
-                  const x = data.length > 1 ? (i / (data.length - 1)) * 100 : 50;
-                  const pointRate = Number(d.matchPointWinRate) || 0;
-                  const y = 40 - ((pointRate - minY) / rangeY) * 40; 
-                  return `${x},${y}`;
-                });
-                
-                const pathData = data.length > 1 
-                  ? `M ${points.join(' L ')}` 
-                  : `M 0,${points[0] ? points[0].split(',')[1] : 20} L 100,${points[0] ? points[0].split(',')[1] : 20}`;
-                const areaData = `${pathData} L 100,40 L 0,40 Z`;
-
-                return (
-                  <>
-                    {gridSteps.map((val) => {
-                      const y = 40 - ((val - minY) / rangeY) * 40;
-                      return (
-                        <g key={val} className="text-white/20">
-                          <text x="-10" y={y} className="fill-white/30 text-[4px] font-bold" dominantBaseline="middle">{Math.round(val)}%</text>
-                          <line x1="0" y1={y} x2="100" y2={y} stroke="currentColor" strokeWidth="0.1" strokeDasharray="1,1" />
-                        </g>
-                      );
-                    })}
-                    {areaData && (
-                      <motion.path
-                        d={areaData} fill="url(#lineGradient)"
-                        initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 1, delay: 0.5 }}
-                      />
-                    )}
-                    <motion.path
-                      d={pathData} fill="none" stroke="var(--primary)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
-                      initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 1.5, ease: "easeInOut" }}
-                    />
-                    {points.map((p: string, i: number) => {
-                      const [px, py] = p.split(',').map(Number);
-                      return (
-                        <motion.circle
-                          key={i} cx={px} cy={py} r="1.2"
-                          className={data[i].win ? "fill-[var(--primary)]" : "fill-[var(--secondary)]"}
-                          initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ delay: 1 + i * 0.1 }}
-                        />
-                      );
-                    })}
-                  </>
-                );
-              })()}
-            </svg>
-          </div>
-          <div className="flex justify-between mt-4 px-1 text-[10px] font-bold uppercase tracking-widest">
-            <span className="text-muted">{stats.recentPerformance.length > 0 ? t.stats.older : ""}</span>
-            <span className="text-primary font-black italic">{t.stats.recent}</span>
+          <div className="flex justify-center gap-1">
+            {stats.recentPerformance.map((m: any, i: number) => {
+              const style = {
+                win: { box: "bg-green-500/15 border-green-500/30 text-green-500", letter: t.stats.formWin },
+                draw: { box: "bg-white/5 border-white/10 text-muted", letter: t.stats.formDraw },
+                loss: { box: "bg-red-500/15 border-red-500/30 text-red-500", letter: t.stats.formLoss },
+              }[m.result as 'win' | 'draw' | 'loss'];
+              return (
+                <motion.div
+                  key={i}
+                  className="flex-1 max-w-12 min-w-0 flex flex-col items-center gap-1"
+                  initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 + i * 0.05 }}
+                >
+                  <div className={`w-full aspect-square rounded-md border flex items-center justify-center text-base font-black font-barlow-condensed ${style.box}`}>
+                    {style.letter}
+                  </div>
+                  <span className="text-[11px] font-bold font-barlow-condensed text-foreground leading-none">
+                    {m.userScore}:{m.oppScore}
+                  </span>
+                  <span className={`text-[10px] font-bold font-barlow-condensed leading-none ${m.pointRate === null ? "text-muted/50" : m.pointRate >= 50 ? "text-green-500/80" : "text-red-500/80"}`}>
+                    {m.pointRate === null ? "–" : `${m.pointRate}%`}
+                  </span>
+                </motion.div>
+              );
+            })}
           </div>
         </button>
       </section>
@@ -541,78 +504,120 @@ function StatsContent() {
         </div>
         <button 
           onClick={() => setActiveHelp({ title: t.stats.vsSparingPartners, desc: t.stats.help.vsSparingPartners })}
-          className="card px-4 bg-accent/5 border-white/5 relative h-80 flex items-end justify-around pb-8 pt-10 text-left active:scale-[0.98] transition-transform"
+          className="card p-4 bg-accent/5 border-white/5 flex flex-col gap-4 text-left active:scale-[0.98] transition-transform"
         >
           {stats.vsOpponents.length > 0 ? (
             stats.vsOpponents.map((opp: any, i: number) => {
-              const displayHeight = (opp.rate * 0.8) + 15;
+              const plural = new Intl.PluralRules(language).select(opp.matches) as 'one' | 'few' | 'many' | 'other';
+              const matchesLabel = t.stats.matchesCount[plural] ?? t.stats.matchesCount.other;
+              const good = opp.rate !== null && opp.rate >= 50;
               return (
-                <div key={i} className="flex-1 flex flex-col items-center gap-2 group h-full justify-end">
-                  <div className="flex-1 w-full flex flex-col items-center justify-end relative px-1">
-                    <motion.div 
-                      initial={{ height: 0 }} animate={{ height: `${displayHeight}%` }}
-                      style={{ backgroundColor: opp.rate >= 50 ? 'var(--primary)' : 'var(--secondary)' }}
-                      className="w-8 sm:w-10 rounded-t-sm relative transition-all min-h-[4px]"
-                    >
-                      <span className="absolute -top-7 left-1/2 -translate-x-1/2 text-[12px] font-black font-barlow-condensed text-foreground">{opp.rate}%</span>
-                    </motion.div>
-                  </div>
+                <div key={opp.id} className="flex items-center gap-3 min-w-0">
                   <div className="w-9 h-9 rounded-full border-2 border-white/10 overflow-hidden bg-white/5 flex items-center justify-center shrink-0">
-                    {opp.avatar ? <img src={opp.avatar} className="w-full h-full object-cover" /> : <span className="text-[12px] font-black">{opp.name[0]}</span>}
+                    {opp.avatar ? <img src={opp.avatar} alt="" className="w-full h-full object-cover" /> : <span className="text-[12px] font-black">{opp.name[0]}</span>}
                   </div>
-                  <span className="text-[11px] font-bold uppercase truncate max-w-[70px] text-center text-muted">{opp.name}</span>
+                  <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-sm font-bold truncate">{opp.name}</span>
+                      <span className={`text-lg font-black font-barlow-condensed leading-none shrink-0 ${opp.rate === null ? "text-muted" : good ? "text-primary" : "text-secondary"}`}>
+                        {opp.rate === null ? "–" : `${opp.rate}%`}
+                      </span>
+                    </div>
+                    {/* Pasek 0–100% z kreską na 50% */}
+                    <div className="relative h-1.5 rounded-full bg-white/10">
+                      {opp.rate !== null && (
+                        <motion.div
+                          initial={{ width: 0 }} animate={{ width: `${opp.rate}%` }} transition={{ duration: 0.8, delay: 0.1 * i }}
+                          className="absolute inset-y-0 left-0 rounded-full"
+                          style={{ backgroundColor: good ? 'var(--primary)' : 'var(--secondary)' }}
+                        />
+                      )}
+                      <div className="absolute -top-0.5 -bottom-0.5 left-1/2 w-px bg-foreground/50" />
+                    </div>
+                    <span className="text-[11px] font-bold text-muted">
+                      {opp.matches} {matchesLabel} ·{" "}
+                      <span className="text-green-500">{opp.wins}{t.stats.formWin}</span>{" "}
+                      <span>{opp.draws}{t.stats.formDraw}</span>{" "}
+                      <span className="text-red-500">{opp.losses}{t.stats.formLoss}</span>
+                    </span>
+                  </div>
                 </div>
               );
             })
           ) : (
-            <div className="absolute inset-0 flex items-center justify-center p-8 text-center">
+            <div className="py-8 text-center">
               <span className="text-muted text-[11px] font-bold uppercase tracking-widest">{t.stats.moreMatchesForPartners}</span>
             </div>
           )}
         </button>
       </section>
 
-      {/* Point Distribution */}
+      {/* Sets by Margin */}
       <section className="flex flex-col gap-4">
         <div className="flex items-center px-2">
           <h2 className="text-sm font-black uppercase tracking-widest text-muted uppercase">
-            {t.stats.pointsDistribution}
+            {t.stats.setsByMargin}
           </h2>
         </div>
         <button 
-          onClick={() => setActiveHelp({ title: t.stats.pointsDistribution, desc: t.stats.help.pointsDistribution })}
-          className="card px-4 bg-white/5 border-white/5 relative h-[340px] flex flex-col pt-12 pb-6 text-left active:scale-[0.98] transition-transform"
+          onClick={() => setActiveHelp({ title: t.stats.setsByMargin, desc: t.stats.help.setsByMargin })}
+          className="card p-4 bg-white/5 border-white/5 flex flex-col gap-3 text-left active:scale-[0.98] transition-transform"
         >
-          <div className="flex-1 flex items-end justify-around">
-            {stats.scoreDistribution.some((d: any) => d.count > 0) ? (
-              stats.scoreDistribution.map((bucket: any, i: number) => {
-                const maxCount = Math.max(...stats.scoreDistribution.map((d: any) => d.count), 1);
-                const displayHeight = (bucket.count / maxCount) * 80 + 2; 
-                return (
-                  <div key={i} className="flex-1 flex flex-col items-center gap-3 h-full justify-end relative">
-                    <div className="flex-1 w-full flex flex-col items-center justify-end relative px-0.5">
-                      <motion.div 
-                        initial={{ height: 0 }} animate={{ height: `${displayHeight}%` }}
-                        style={{ backgroundColor: bucket.count > 0 ? bucket.color : 'transparent', borderTop: bucket.count === 0 ? '1px dashed var(--border)' : 'none' }}
-                        className="w-full max-w-[32px] rounded-t-sm relative"
-                      >
-                        {bucket.count > 0 && <span className="absolute -top-7 left-1/2 -translate-x-1/2 text-[12px] font-black">{bucket.count}</span>}
-                      </motion.div>
+          {(() => {
+            const rows = [
+              { key: 'close', label: t.stats.marginClose, ...stats.setMargins.close },
+              { key: 'mid', label: t.stats.marginMid, ...stats.setMargins.mid },
+              { key: 'clear', label: t.stats.marginClear, ...stats.setMargins.clear },
+            ];
+            const max = Math.max(...rows.flatMap((r) => [r.won, r.lost]), 0);
+            if (max === 0) {
+              return (
+                <div className="py-8 text-center">
+                  <span className="text-muted text-[11px] font-bold uppercase tracking-widest">{t.stats.noDistributionData}</span>
+                </div>
+              );
+            }
+            return (
+              <>
+                <div className="grid grid-cols-2 text-[10px] font-bold uppercase tracking-widest">
+                  <span className="text-right pr-2 text-red-500/70">{t.stats.losses}</span>
+                  <span className="pl-2 text-green-500/70">{t.stats.wins}</span>
+                </div>
+                {rows.map((r, i) => {
+                  const total = r.won + r.lost;
+                  const rate = total > 0 ? Math.round((r.won / total) * 100) : null;
+                  return (
+                    <div key={r.key} className="flex flex-col gap-1">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-muted">{r.label}</span>
+                        <span className={`text-sm font-black font-barlow-condensed leading-none ${rate === null ? "text-muted" : rate >= 50 ? "text-primary" : "text-secondary"}`}>
+                          {rate === null ? "–" : `${rate}%`}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 items-center">
+                        {/* Przegrane — pasek rośnie w lewo od środka */}
+                        <div className="flex items-center justify-end gap-1.5 pr-px border-r border-foreground/40">
+                          <span className="text-[11px] font-black font-barlow-condensed text-red-500">{r.lost}</span>
+                          <motion.div
+                            initial={{ width: 0 }} animate={{ width: `${(r.lost / max) * 80}%` }} transition={{ duration: 0.8, delay: 0.1 * i }}
+                            className="h-3 rounded-l-sm bg-red-500/70"
+                          />
+                        </div>
+                        {/* Wygrane — pasek rośnie w prawo od środka */}
+                        <div className="flex items-center gap-1.5 pl-px">
+                          <motion.div
+                            initial={{ width: 0 }} animate={{ width: `${(r.won / max) * 80}%` }} transition={{ duration: 0.8, delay: 0.1 * i }}
+                            className="h-3 rounded-r-sm bg-green-500/70"
+                          />
+                          <span className="text-[11px] font-black font-barlow-condensed text-green-500">{r.won}</span>
+                        </div>
+                      </div>
                     </div>
-                    <span className="text-[11px] font-black uppercase text-muted whitespace-nowrap">{bucket.label}</span>
-                  </div>
-                );
-              })
-            ) : (
-              <div className="absolute inset-0 flex items-center justify-center p-8 text-center pt-20">
-                <span className="text-muted text-[11px] font-bold uppercase tracking-widest">{t.stats.noDistributionData}</span>
-              </div>
-            )}
-          </div>
-          <div className="flex justify-between mt-4 px-1 text-[10px] font-bold uppercase tracking-widest">
-            <span className="text-muted">{t.stats.losses}</span>
-            <span className="text-primary font-black">{t.stats.wins}</span>
-          </div>
+                  );
+                })}
+              </>
+            );
+          })()}
         </button>
       </section>
 
